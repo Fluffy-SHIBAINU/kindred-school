@@ -367,6 +367,68 @@ def test_bad_characters_roles_and_quote_races():
     assert finished["builder"] == "Example Builder"
 
 
+def test_trade_message_edit_assign_and_quote_edges():
+    saved = server.create_repair_request(server.RepairIn(
+        school_code="BPS-107\x00",
+        issue="Door",
+        evidence="Hall",
+        trade="HVAC\x00\ud800",
+    ))
+    assert saved["trade"]
+    assert "\x00" not in saved["trade"]
+    assert "\ud800" not in saved["trade"]
+    message = server.create_message(server.MessageIn(
+        request_id="1", from_role="parent", to_role="school", to_school_id="BPS-107",
+        subject="Hello", body="Draft",
+    ))
+    edited = server.edit_message(message["id"], server.MessageEdit(subject="Hello", body="Draft\x00\ud800"))
+    assert "\x00" not in edited["body"]
+    assert "\ud800" not in edited["body"]
+    try:
+        server.create_care(server.CareIn(school_code="BPS-107", action="records", role="mayor"))
+        raise AssertionError("invalid role should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 400
+    care = server.create_care(server.CareIn(school_code="BPS-107", action="records", role="parent"))
+    server.send_care(care["id"], server.CareSend(draft="Please send the records.", subject="Records"))
+    server.assign_care(care["id"], server.RoleIn(role="admin", builder="Example Builder"))
+    try:
+        server.quote_care(care["id"], server.RoleIn(role="builder", amount="nan", date="2026-12-20", note="No"))
+        raise AssertionError("nan should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 400
+    try:
+        server.quote_care(care["id"], server.RoleIn(role="builder", amount="inf", date="2026-12-20", note="No"))
+        raise AssertionError("inf should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 400
+    finished = server.done_care(care["id"], server.RoleIn(role="builder", note="Done"))
+    assert finished["status"] == "done"
+    try:
+        server.assign_care(care["id"], server.RoleIn(role="admin", builder="Other Builder"))
+        raise AssertionError("assign on a closed request should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    assert server.load_care(care["id"])["builder"] == "Example Builder"
+    actions = server.care_actions(server.load_care(care["id"]))
+    assert "assign" not in actions and "approve" not in actions
+    draft = server.create_care(server.CareIn(school_code="BPS-106", action="inspection", role="school"))
+    draft_actions = server.care_actions(server.load_care(draft["id"]))
+    assert "assign" not in draft_actions and "close" not in draft_actions
+    first = server.resend_message(message["id"])
+    second = server.resend_message(message["id"])
+    assert first["id"] == second["id"]
+    shown = server.present_proposal({
+        "source": "bot", "change": "{}", "evidence": "[]", "bot_name": "Kindred AI Bot",
+        "summary": "Proposed by Kindred AI Bot Kindred AI Bot", "status": "rejected",
+        "reason": "", "path": "", "before": "", "after": "", "rule": "heat_severe 85F", "id": 1, "ts": "",
+    })
+    assert shown["summary"] == "Proposed by Kindred AI Bot"
+    assert shown["status_label"] == "Rejected"
+    assert "85°F" in shown["rule"]
+    assert server.kindred_credit("Grok Bot · KS Escalation Repair") == "Kindred AI Bot"
+
+
 def test_admin_inbox_groups_by_school():
     server.create_care(server.CareIn(school_code="BPS-107", action="records", role="parent"))
     server.create_care(server.CareIn(school_code="BPS-106", action="inspection", role="school"))

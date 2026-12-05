@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import mailer
+import math
 import os
 import re
 import store
@@ -21,7 +22,17 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel as PydanticModel
+from pydantic import model_validator
+
+
+class BaseModel(PydanticModel):
+    @model_validator(mode="before")
+    @classmethod
+    def scrub_strings(cls, data):
+        if isinstance(data, dict):
+            return {key: scrub_tree(item) for key, item in data.items()}
+        return data
 
 log = logging.getLogger("healthy-schools")
 if not log.handlers:
@@ -594,6 +605,16 @@ def scrub_chars(value):
     return RTL_CHARS.sub("", text)
 
 
+def scrub_tree(value):
+    if isinstance(value, str):
+        return scrub_chars(value)
+    if isinstance(value, list):
+        return [scrub_tree(item) for item in value]
+    if isinstance(value, dict):
+        return {key: scrub_tree(item) for key, item in value.items()}
+    return value
+
+
 def clean_text(value, limit, label="This note"):
     text = scrub_chars(value).strip()
     if len(text) > limit:
@@ -617,7 +638,7 @@ def parse_amount(value):
         number = float(text)
     except ValueError:
         raise HTTPException(400, "Enter the quote as a number, like 1200.")
-    if number <= 0 or number > 5000000:
+    if not math.isfinite(number) or number <= 0 or number > 5000000:
         raise HTTPException(400, "Enter a quote between 1 and 5,000,000.")
     if number.is_integer():
         return str(int(number))
@@ -933,7 +954,7 @@ def recent_lessons(hint=""):
     for row in rows:
         lessons.append({
             "job": job_for_rule(row["rule"] or hint),
-            "rule": row["rule"] or "",
+            "rule": human_rule(row["rule"] or ""),
             "verdict": row["verdict"] or "",
             "count": row["n"],
         })
@@ -1119,6 +1140,28 @@ def describe_change(change):
     return f"{name} moves from {change.get('from')}{unit} to {change.get('to')}{unit}."
 
 
+def human_rule(rule):
+    text = (rule or "").strip()
+    if not text:
+        return ""
+    text = text.replace("_", " ")
+    text = re.sub(r"(\d+(?:\.\d+)?)\s*F\b", r"\1°F", text, flags=re.IGNORECASE)
+    words = {
+        "heat severe": "Severe heat",
+        "heat watch": "Heat watch",
+        "air severe": "Severe air",
+        "air watch": "Air watch",
+    }
+    lower = text.lower()
+    for key, label in words.items():
+        if lower.startswith(key):
+            text = label + text[len(key):]
+            break
+    else:
+        text = text[:1].upper() + text[1:]
+    return text
+
+
 def present_proposal(row):
     source = row["source"] or "rule"
     change = None
@@ -1133,14 +1176,15 @@ def present_proposal(row):
             evidence_ids = json.loads(row["evidence"])
         except json.JSONDecodeError:
             evidence_ids = []
-    bot_name = kindred_credit(row["bot_name"] or "") if (row["bot_name"] or "") else ""
-    if bot_name and ("grok" in (row["bot_name"] or "").lower() or "spacexai" in (row["bot_name"] or "").lower()):
-        bot_name = "Kindred AI Bot"
-    summary = row["summary"] or ""
+    raw_name = row["bot_name"] or ""
+    bot_name = "Kindred AI Bot" if raw_name and ("grok" in raw_name.lower() or "spacexai" in raw_name.lower()) else raw_name
+    summary = human_rule(row["summary"] or "")
     detail = ""
     if source == "bot":
-        summary = f"Proposed by Kindred AI Bot {bot_name}".strip()
+        summary = "Proposed by Kindred AI Bot" if not bot_name or bot_name == "Kindred AI Bot" else f"Proposed by Kindred AI Bot ({bot_name})"
         detail = describe_change(change or {})
+    status = (row["status"] or "").replace("_", " ")
+    status_label = status[:1].upper() + status[1:] if status else ""
     return {
         "id": row["id"],
         "ts": row["ts"],
@@ -1149,10 +1193,11 @@ def present_proposal(row):
         "before": row["before"],
         "after": row["after"],
         "status": row["status"],
+        "status_label": status_label,
         "reason": row["reason"],
         "source": source,
         "bot_name": bot_name,
-        "rule": row["rule"] or "",
+        "rule": human_rule(row["rule"] or ""),
         "change": change,
         "detail": detail,
         "evidence_feedback_ids": evidence_ids,
@@ -2233,7 +2278,7 @@ def create_repair_request(body: RepairIn):
     request_type = clean_text(body.request_type or "", 40, "The request type") or "general"
     if request_type != "general" and request_type not in REQUEST_TRADES:
         raise HTTPException(400, "Unknown request_type")
-    trade = (body.trade or "").strip() or REQUEST_TRADES.get(request_type, "General")
+    trade = clean_text(body.trade or "", 80, "The trade") or REQUEST_TRADES.get(request_type, "General")
     saved = insert_repair(code, issue, evidence_text, request_type=request_type, trade=trade)
     audit("repair", saved["status"], f"#{saved['id']} {code} {issue}")
     repair_webhook(saved)
@@ -2379,6 +2424,7 @@ def public_care(row):
         "quote_date": field(row, "quote_date", ""),
         "quote_note": field(row, "quote_note", ""),
         "quote_status": field(row, "quote_status", ""),
+        "actions": care_actions(row),
     }
 
 
@@ -2440,9 +2486,7 @@ def create_care(body: CareIn):
     if action not in CARE_ACTIONS:
         raise HTTPException(400, "Choose one of the requests on the card.")
     code = require_school(body.school_code)
-    role = (body.role or "parent").strip()
-    if role not in ("parent", "school", "builder", "admin"):
-        role = "parent"
+    role = care_role(body.role if body.role else "")
     school = find_school(code)
     title, recipient, draft = care_letter(action, school, evidence(school) if school else "", role)
     try:
@@ -2658,7 +2702,7 @@ def add_notice(text, request_id=None):
     with db() as conn:
         conn.execute(
             "INSERT INTO notices (ts, audience, text, request_id, seen) VALUES (?,?,?,?,0)",
-            (clock_now(), "all", text, request_id),
+            (iso_now(), "all", text, request_id),
         )
 
 
@@ -2692,7 +2736,7 @@ def reply_care(request_id):
     add_notice(f"{school_name} replied to your request", request_id)
     sent = latest_message(str(request_id))
     if sent and sent["status"] == "sent":
-        simulate_message_reply(sent["id"])
+        simulate_message_reply(sent["id"], notify=False)
     return public_care(load_care(request_id)) if saved else None
 
 
@@ -2838,8 +2882,8 @@ def edit_message(message_id: int, body: MessageEdit):
     row = load_message(message_id)
     if row["status"] != "draft":
         raise HTTPException(409, "Sent messages are read-only. Use Edit & resend.")
-    subject = row["subject"] if body.subject is None else body.subject
-    text = row["body"] if body.body is None else body.body
+    subject = clean_text(row["subject"] if body.subject is None else body.subject, 200, "The subject")
+    text = clean_text(row["body"] if body.body is None else body.body, 4000, "The letter")
     stamp = iso_now()
     with db() as conn:
         conn.execute(
@@ -2871,27 +2915,66 @@ def send_message(message_id: int, body: MessageEdit | None = None):
     return public_message(load_message(message_id))
 
 
-def simulate_message_reply(message_id):
+def simulate_message_reply(message_id, notify=True):
     sent = public_message(load_message(message_id))
     if not sent or sent["status"] == "draft":
         return None
+    with db() as conn:
+        existing = conn.execute(
+            """SELECT id FROM messages
+               WHERE request_id=? AND status='replied' AND subject=?
+               ORDER BY id DESC LIMIT 1""",
+            (sent["request_id"], "Re: " + (sent["subject"] or "your request")),
+        ).fetchone()
+    if existing:
+        return public_message(load_message(existing["id"]))
     reply = insert_message(
         sent["request_id"], sent["to_role"] or "school", sent["from_role"] or "parent",
         sent["to_school_id"] or "BPS-107", "Re: " + (sent["subject"] or "your request"),
         "Thank you. We received this and will follow up shortly.",
         "replied", 1, (sent["version"] or 1),
     )
-    notify_roles_for_reply(sent, reply)
+    if notify:
+        notify_roles_for_reply(sent, reply)
     return reply
 
 
 @app.post("/api/messages/{message_id}/resend")
 def resend_message(message_id: int):
     row = load_message(message_id)
-    return insert_message(
-        row["request_id"], row["from_role"], row["to_role"], row["to_school_id"],
-        row["subject"] or "", row["body"] or "", "draft", 0, (row["version"] or 1) + 1,
-    )
+    next_version = (row["version"] or 1) + 1
+    with db() as conn:
+        existing = conn.execute(
+            """SELECT * FROM messages
+               WHERE request_id=? AND status='draft' AND version=?
+               ORDER BY id DESC LIMIT 1""",
+            (row["request_id"], next_version),
+        ).fetchone()
+        if existing:
+            return public_message(existing)
+        cur = conn.execute(
+            """INSERT INTO messages
+               (request_id, from_role, to_role, to_school_id, subject, body, status, simulated, version, created_at, updated_at)
+               SELECT ?,?,?,?,?,?,?,?,?,?,?
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM messages WHERE request_id=? AND status='draft' AND version=?
+               )""",
+            (
+                row["request_id"], row["from_role"], row["to_role"], row["to_school_id"],
+                row["subject"] or "", row["body"] or "", "draft", 0, next_version, iso_now(), iso_now(),
+                row["request_id"], next_version,
+            ),
+        )
+        if cur.rowcount != 1:
+            existing = conn.execute(
+                """SELECT * FROM messages
+                   WHERE request_id=? AND status='draft' AND version=?
+                   ORDER BY id DESC LIMIT 1""",
+                (row["request_id"], next_version),
+            ).fetchone()
+            return public_message(existing)
+        saved = conn.execute("SELECT * FROM messages WHERE id=?", (cur.lastrowid,)).fetchone()
+    return public_message(saved)
 
 
 @app.post("/api/notifications/{notice_id}/read")
@@ -2976,26 +3059,54 @@ def care_role(value):
     raise HTTPException(400, "Choose parent, school, builder, or district admin.")
 
 
+def care_actions(row):
+    status = (row["status"] if not isinstance(row, dict) else row.get("status")) or "drafting"
+    try:
+        quote = (field(row, "quote_status", "") or "")
+        builder = row["builder"] or ""
+    except (KeyError, IndexError, TypeError):
+        quote = ""
+        builder = ""
+    actions = []
+    if status in ("sent", "responded", "in_progress"):
+        actions.append("approve")
+    if status in ("sent", "responded"):
+        actions.append("assign")
+    if status == "sent":
+        actions.append("reply")
+    if status in ("sent", "responded", "assigned", "in_progress"):
+        actions.append("close")
+    if status in ("assigned", "in_progress") and quote == "pending" and builder:
+        actions.extend(["accept", "reject"])
+    return actions
+
+
+def status_sentence(school_name, title, to_status):
+    name = title or "This request"
+    place = school_name or "the school"
+    if to_status == "sent":
+        return f"{name} was sent for {place}"
+    if to_status == "responded":
+        return f"{place} replied about {name}"
+    if to_status == "assigned":
+        return f"A builder was assigned for {name} at {place}"
+    if to_status == "in_progress":
+        return f"Work is underway on {name} at {place}"
+    if to_status == "done":
+        return f"{name} at {place} is finished"
+    return f"{name} at {place} was updated"
+
+
 def notify_status(row, to_status, role, detail=""):
     request_id = row["id"]
-    note = detail or f"#{request_id} updated"
+    note = detail or f"Request {request_id} was updated"
     if f"#{request_id}" not in note:
         note = f"#{request_id} {note}"
     audit(role, to_status, note)
     school = find_school(row["school_code"])
     school_name = (school or {}).get("name") or row["school_code"]
-    label = {
-        "drafting": "a draft",
-        "sent": "sent",
-        "responded": "replied to",
-        "assigned": "assigned",
-        "in_progress": "in progress",
-        "done": "done",
-    }.get(to_status, "updated")
-    title = f"{school_name}: {row['title'] or 'request'} is {label}"
+    title = status_sentence(school_name, row["title"] or "This request", to_status)
     add_notification(row["role"] or "parent", row["school_code"], None, title, public_copy(detail or title))
-    if role != "admin":
-        add_notification("admin", row["school_code"], None, title, public_copy(detail or title))
 
 
 def transition_care(request_id, to_status, role, detail=""):
@@ -3041,8 +3152,8 @@ def approve_care(request_id: int, body: RoleIn | None = None):
         row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
         if not row:
             raise HTTPException(404, "No request")
-        if (row["status"] or "") == "done":
-            raise HTTPException(409, "This request is already closed.")
+        if (row["status"] or "") not in ("sent", "responded", "in_progress"):
+            raise HTTPException(409, "Priority cannot be approved at this step.")
         urgency = max(int(row["urgency"] or 0), 95)
         cur = conn.execute(
             """UPDATE care_requests SET approved=1, urgency=?
@@ -3061,17 +3172,38 @@ def assign_care(request_id: int, body: RoleIn | None = None):
     role = care_role(body.role if body else "")
     if role != "admin":
         raise HTTPException(403, "Only a district admin can assign a builder.")
-    row = load_care(request_id)
-    if row["status"] not in ("assigned", "in_progress", "done"):
-        transition_care(request_id, "assigned", role, f"Assign builder on #{request_id}")
-    builder = clean_text((body.builder if body else "") or BUILDER_NAME, 120, "The builder")
     with db() as conn:
-        conn.execute(
-            "UPDATE care_requests SET approved=1, builder=? WHERE id=?",
-            (builder, request_id),
-        )
-    audit(role, "assign", f"Assigned {builder} to request #{request_id}.")
-    add_notification("builder", row["school_code"], None, "A job was assigned to you", row["title"] or "")
+        lock_row(conn, "care_requests", request_id)
+        row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No request")
+        if (row["status"] or "") == "done":
+            raise HTTPException(409, "This request is already closed.")
+        if (row["status"] or "") not in ("sent", "responded", "assigned"):
+            raise HTTPException(409, "A builder cannot be assigned at this step.")
+        builder = clean_text((body.builder if body else "") or BUILDER_NAME, 120, "The builder")
+        if (row["status"] or "") != "assigned":
+            try:
+                times = json.loads(row["step_times"] or "{}")
+            except json.JSONDecodeError:
+                times = {}
+            times["assigned"] = clock_now()
+            cur = conn.execute(
+                """UPDATE care_requests SET status='assigned', approved=1, builder=?, step_times=?
+                   WHERE id=? AND status=?""",
+                (builder, json.dumps(times), request_id, row["status"]),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE care_requests SET approved=1, builder=? WHERE id=? AND status='assigned'",
+                (builder, request_id),
+            )
+        if cur.rowcount != 1:
+            raise HTTPException(409, "This request is already closed.")
+        school = find_school(row["school_code"])
+        school_name = (school or {}).get("name") or row["school_code"]
+        audit(role, "assigned", f"Assigned {builder} for request #{request_id} at {school_name}.", conn=conn)
+        add_notification("builder", row["school_code"], None, f"You were assigned {row['title'] or 'a job'} at {school_name}", row["title"] or "", conn=conn)
     return public_care(load_care(request_id))
 
 
@@ -3097,9 +3229,9 @@ def close_care(request_id: int, body: RoleIn | None = None):
     if role != "admin":
         raise HTTPException(403, "Only a district admin can close a request.")
     row = load_care(request_id)
-    if row["status"] != "done":
-        return transition_care(request_id, "done", role, (body.note if body else "") or f"Closed #{request_id}")
-    return public_care(row)
+    if (row["status"] or "") in ("drafting", "done"):
+        raise HTTPException(409, "This request cannot be closed at this step.")
+    return transition_care(request_id, "done", role, (body.note if body else "") or "Closed this request")
 
 
 @app.post("/api/care/{request_id}/quote")
@@ -3436,8 +3568,37 @@ def send_repair_builder(request_id: int, index: int, body: SendLetter | None = N
     builders = json.loads(row["builders"] or "[]")
     if index < 0 or index >= len(builders):
         raise HTTPException(404, "No builder")
-    chosen = builders[index]
-    if chosen.get("status") == "sent":
+    with db() as conn:
+        lock_row(conn, "repair_requests", request_id)
+        row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No repair request")
+        builders = json.loads(row["builders"] or "[]")
+        if index < 0 or index >= len(builders):
+            raise HTTPException(404, "No builder")
+        chosen = builders[index]
+        if chosen.get("status") == "sent":
+            already = True
+        else:
+            already = False
+            if body and body.letter:
+                letter = chosen.get("letter") or {}
+                if body.letter.to is not None:
+                    letter["to"] = scrub_chars(body.letter.to)
+                if body.letter.subject is not None:
+                    letter["subject"] = scrub_chars(body.letter.subject)
+                if body.letter.body is not None:
+                    letter["body"] = scrub_chars(body.letter.body)
+                chosen["letter"] = letter
+            chosen["status"] = "sent"
+            builders[index] = chosen
+            conn.execute(
+                "UPDATE repair_requests SET status='sent', builders=? WHERE id=?",
+                (json.dumps(builders), request_id),
+            )
+            school = find_school(row["school_code"])
+            audit("human", "approve", f"Sent the repair letter for {(school or {}).get('name', row['school_code'])} to {chosen.get('name')}.", conn=conn)
+    if already:
         saved = get_repair_request(request_id)
         letter = chosen.get("letter") or {}
         addr = chosen.get("email") or ""
@@ -3445,32 +3606,13 @@ def send_repair_builder(request_id: int, index: int, body: SendLetter | None = N
             addr = letter.get("to")
         saved["mailto"] = "mailto:" + urllib.parse.quote(addr, safe="@") + "?subject=" + urllib.parse.quote(letter.get("subject") or "") + "&body=" + urllib.parse.quote(letter.get("body") or "")
         return saved
-    if body and body.letter:
-        letter = chosen.get("letter") or {}
-        if body.letter.to is not None:
-            letter["to"] = body.letter.to
-        if body.letter.subject is not None:
-            letter["subject"] = body.letter.subject
-        if body.letter.body is not None:
-            letter["body"] = body.letter.body
-        chosen["letter"] = letter
-    chosen["status"] = "sent"
-    builders[index] = chosen
-    with db() as conn:
-        conn.execute(
-            "UPDATE repair_requests SET status='sent', builders=? WHERE id=?",
-            (json.dumps(builders), request_id),
-        )
     mark_lifecycle_requested(row["school_code"])
-    school = find_school(row["school_code"])
-    audit("human", "approve", f"Sent repair request #{request_id} to {chosen.get('name')} for {(school or {}).get('name', row['school_code'])}.")
+    saved = get_repair_request(request_id)
     letter = chosen.get("letter") or {}
     addr = chosen.get("email") or ""
     if not addr and "@" in (letter.get("to") or ""):
         addr = letter.get("to")
-    mailto = "mailto:" + urllib.parse.quote(addr, safe="@") + "?subject=" + urllib.parse.quote(letter.get("subject") or "") + "&body=" + urllib.parse.quote(letter.get("body") or "")
-    saved = get_repair_request(request_id)
-    saved["mailto"] = mailto
+    saved["mailto"] = "mailto:" + urllib.parse.quote(addr, safe="@") + "?subject=" + urllib.parse.quote(letter.get("subject") or "") + "&body=" + urllib.parse.quote(letter.get("body") or "")
     return saved
 
 
