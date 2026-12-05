@@ -20,14 +20,6 @@
   };
   try { state.asthma = localStorage.getItem("hs-asthma") === "1"; } catch (e) { /* private mode */ }
 
-  const ICONS = {
-    air: '<svg viewBox="0 0 24 18" fill="none" stroke="#111" stroke-width="1.4"><path d="M3 12c2-3 4-3 6 0s4 3 6 0 4-3 6 0"/><path d="M4 7c1.5-2 3-2 4.5 0s3 2 4.5 0 3-2 4.5 0"/></svg>',
-    heat: '<svg viewBox="0 0 24 18" fill="none" stroke="#8a4038" stroke-width="1.4"><path d="M5 14c1.5-3 1.5-3 3 0s1.5 3 3 0 1.5-3 3 0 1.5 3 3 0"/><path d="M6 9c1.2-2.4 1.2-2.4 2.4 0s1.2 2.4 2.4 0 1.2-2.4 2.4 0 1.2 2.4 2.4 0"/></svg>',
-    asthma: '<svg viewBox="0 0 24 18" fill="none" stroke="#111" stroke-width="1.3"><path d="M12 14c-2-3-5-3-7-1 2-4 5-6 7-8 2 2 5 4 7 8-2-2-5-2-7 1z"/></svg>',
-    water: '<svg viewBox="0 0 24 18" fill="none" stroke="#111" stroke-width="1.3"><path d="M12 3c2 3 4 5 4 8a4 4 0 1 1-8 0c0-3 2-5 4-8z"/><circle class="ripple" cx="12" cy="14" r="6"/></svg>',
-    data: "?"
-  };
-
   let DATA = null;
   let T = null;
   let map, cluster;
@@ -122,8 +114,8 @@
     else if (tier.waterWatch) bits.push("A fountain needs a look, or the water test is old or missing.");
     if (tier.asthmaSevere) bits.push(s.asthma.prev + "% of students in the nurse file have asthma, and the building also has an air or heat problem.");
     else if (s.asthma && s.asthma.prev > T.stateAsthmaAverage) bits.push(s.asthma.prev + "% of students in the nurse file have asthma, above the state average of " + T.stateAsthmaAverage + "%.");
-    if (state.asthma) bits.push("Pack the inhaler and give the school nurse a heads-up.");
-    else if (classroom) bits.push("Give the school nurse a heads-up.");
+    const heads = (T.wording && T.wording.headsUp) || (state.asthma ? "Pack the inhaler and give the school nurse a heads-up." : "Give the school nurse a heads-up.");
+    if (state.asthma || classroom) bits.push(heads);
     return bits.join(" ") || "Nothing here is over the line right now.";
   }
 
@@ -201,36 +193,20 @@
       ["Correct", "Wrong", "Needs edit", "Missing evidence"].map((label) =>
         '<button type="button" data-fb="' + esc(key) + '" data-v="' + esc(label) + '" aria-pressed="' + (cur === label) + '">' + label + "</button>"
       ).join("") + "</div>" +
-      (cur ? '<p class="note">Marked ' + esc(cur) + ". Saved on this device.</p>" : "");
+      (cur ? '<p class="note">Marked ' + esc(cur) + ". Saved.</p>" : "");
   }
 
   function drawMarkers() {
-    cluster.clearLayers();
     const list = schools().filter(visible);
     const counts = { green: 0, yellow: 0, severe: 0 };
+    const placed = [];
     list.forEach((s) => {
       if (typeof s.lat !== "number") return;
       const t = tierOf(s);
       counts[t.tier] += 1;
-      let marker;
-      if (state.mode === "parent" && t.tier === "severe") {
-        const html = '<div class="stack">' + t.severeKinds.map((k) => '<span class="ico ico-' + k + '">' + ICONS[k] + "</span>").join("") + '</div><div class="dot bad"></div>';
-        const h = 16 + t.severeKinds.length * 32;
-        marker = L.marker([s.lat, s.lon], {
-          icon: L.divIcon({ className: "pin", html: html, iconSize: [36, h], iconAnchor: [18, h] }),
-          zIndexOffset: 500
-        });
-      } else {
-        const color = t.tier === "severe" ? "#8a4038" : t.tier === "yellow" ? "#e0b325" : "#1f7a4d";
-        const radius = t.tier === "severe" ? 8 : t.tier === "yellow" ? 6 : 5;
-        marker = L.circleMarker([s.lat, s.lon], {
-          radius: radius, color: color, weight: 1, fillColor: color, fillOpacity: 0.92
-        });
-      }
-      marker.on("click", () => open(s.id));
-      marker.options.tier = t.tier;
-      cluster.addLayer(marker);
+      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: t.tier, kinds: t.severeKinds });
     });
+    MapStyle.setSchools(placed, state.mode, open);
     document.getElementById("count").textContent = list.length + " schools · " + counts.green + " green · " + counts.yellow + " watch · " + counts.severe + " severe";
   }
 
@@ -416,36 +392,28 @@
     const box = document.getElementById("hits");
     if (box) box.remove();
     state.selected = id;
-    map.flyTo([s.lat, s.lon], Math.max(map.getZoom(), 15), { duration: 0.6 });
+    MapStyle.flyTo(s.lat, s.lon);
     renderPanel();
     renderRank();
   }
 
-  function bootMap() {
-    map = L.map("map", { zoomControl: true, scrollWheelZoom: true });
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap",
-      maxZoom: 19
-    }).addTo(map);
-    cluster = L.markerClusterGroup({
-      disableClusteringAtZoom: 13,
-      maxClusterRadius: 42,
-      spiderfyOnMaxZoom: true,
-      showCoverageOnHover: false,
-      iconCreateFunction: function (c) {
-        const kids = c.getAllChildMarkers();
-        const severe = kids.some((m) => m.options.tier === "severe");
-        const yellow = kids.some((m) => m.options.tier === "yellow");
-        const kind = severe ? "severe" : yellow ? "watch" : "";
-        return L.divIcon({
-          className: "",
-          html: '<div class="cluster ' + kind + '">' + c.getChildCount() + "</div>",
-          iconSize: [36, 36]
-        });
+  function loadLearned() {
+    const el = document.getElementById("learned-body");
+    if (!el) return;
+    fetch("/api/learn").then((r) => r.json()).then((data) => {
+      const rows = data.proposals || [];
+      if (!rows.length) {
+        el.innerHTML = "<p>No change yet. Mark heat or air Wrong twice and a new line will wait here for approval.</p>";
+        return;
       }
-    });
-    map.addLayer(cluster);
-    map.setView([42.315, -71.07], 13);
+      el.innerHTML = rows.slice(0, 3).map((p) =>
+        "<p><strong>" + esc(p.summary) + "</strong></p><p class=\"note\">" + esc(p.reason || "") + "</p>" +
+        (p.status === "pending" ? '<button type="button" class="dark" data-learn="' + p.id + '">Approve</button>' : '<p class="note">' + esc(p.status) + "</p>")
+      ).join("");
+    }).catch(() => { el.textContent = "The learning log is not reachable."; });
+  }
+  function bootMap() {
+    map = MapStyle.mount("map");
     legend();
     redraw();
   }
@@ -457,8 +425,7 @@
       state.region = t.dataset.region;
       state.selected = null;
       redraw();
-      const box = state.region === "boston" ? [[42.23, -71.19], [42.41, -70.99]] : [[41.4, -73.5], [42.9, -69.9]];
-      map.fitBounds(box, { padding: [20, 20] });
+      MapStyle.fit(state.region);
     } else if (t.dataset.mode) {
       state.mode = t.dataset.mode;
       redraw();
@@ -473,6 +440,7 @@
       api("/api/feedback", { schoolId: schoolId, target: t.dataset.fb, verdict: t.dataset.v }).then(() => {
         log("Feedback " + t.dataset.v + " saved.");
         renderPanel();
+        loadLearned();
       }).catch(() => {
         log("Feedback " + t.dataset.v + " kept on this page. The store did not answer.");
         renderPanel();
@@ -538,6 +506,27 @@
       log("Marked fixed for " + byId(state.selected).name + ". A person confirmed it.");
       renderPanel();
     } else if (t.id === "print") window.print();
+    else if (t.id === "refresh-air") {
+      t.disabled = true;
+      t.textContent = "Refreshing";
+      api("/api/refresh", {}).then(() => fetch("/api/schools").then((r) => r.json())).then((data) => {
+        DATA.boston = data.boston;
+        DATA.massachusetts = data.massachusetts;
+        log("Air refreshed from " + (data.source || "cache") + ".");
+        redraw();
+      }).catch((err) => { log(err.message); }).finally(() => {
+        t.disabled = false;
+        t.textContent = "Refresh air";
+      });
+    } else if (t.dataset.learn) {
+      api("/api/learn/" + t.dataset.learn + "/approve", {}).then((res) => {
+        T = res.thresholds;
+        legend();
+        redraw();
+        loadLearned();
+        log("Rule approved. The map was scored again.");
+      }).catch((err) => log(err.message));
+    }
   });
 
   document.body.addEventListener("change", (event) => {
@@ -621,6 +610,7 @@
     DATA = pair[0];
     T = pair[1];
     bootMap();
+    loadLearned();
     window.HSAPP = { open: open, state: state, tierOf: tierOf, schools: schools };
   }).catch(() => {
     document.getElementById("count").textContent = "The school file did not load.";

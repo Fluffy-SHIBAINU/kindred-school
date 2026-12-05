@@ -90,8 +90,8 @@ button { cursor: pointer; }
 
 .stage { position: relative; flex: 1; min-height: 0; }
 #map { position: absolute; inset: 0; background: #ecece8; }
-.leaflet-container { font-family: var(--sans); background: #ecece8; }
-.leaflet-tile { filter: grayscale(1) contrast(0.95); }
+.maplibregl-map { font-family: var(--sans); background: #f4ebd0; }
+.maplibregl-ctrl-attrib { font-size: 10px; }
 
 .pin { background: transparent; border: 0; }
 .dot { width: 12px; height: 12px; border-radius: 50%; margin: 0 auto; }
@@ -131,7 +131,7 @@ button { cursor: pointer; }
 .badge.watch { color: #7a5b10; border-color: #c6a15a; }
 .badge.q { border-style: dashed; }
 
-#legend, #panel, #rank {
+#legend, #panel, #rank, #learned {
   position: absolute;
   z-index: 600;
   background: rgba(246,246,244,0.96);
@@ -139,6 +139,11 @@ button { cursor: pointer; }
   border-radius: 8px;
 }
 #legend { left: 12px; bottom: 28px; padding: 10px 12px; width: min(280px, calc(100% - 24px)); }
+#learned {
+  left: 12px; top: 12px; width: min(300px, calc(100% - 24px));
+  padding: 10px 12px; max-height: 220px; overflow: auto;
+}
+#learned p { margin: 6px 0; font-size: 14px; }
 #legend h2 { margin: 0 0 6px; font-size: 14px; font-weight: 400; letter-spacing: -0.03em; }
 #legend li { font-size: 13px; margin: 4px 0; list-style: none; }
 #legend ul { margin: 0; padding: 0; }
@@ -240,7 +245,7 @@ dialog::backdrop { background: rgba(17,17,17,0.4); }
     z-index: 1100;
   }
   #rank { display: none; }
-  #legend { display: none; }
+  #legend, #learned { display: none; }
 }
 
 @media print {

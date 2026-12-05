@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -46,12 +46,17 @@
       <button type="button" data-filter="data">Data</button>
     </div>
     <p id="count" class="micro"></p>
+    <button type="button" class="light" id="refresh-air">Refresh air</button>
   </div>
   <p class="disclaimer">Public readings, plus a few simulated files labeled as such. Not BPS policy. Not medical advice. A child’s asthma note stays on this device.</p>
   <div class="stage">
     <div id="map" role="application" aria-label="School map"></div>
     <aside id="rank" hidden></aside>
     <aside id="panel" hidden></aside>
+    <aside id="learned">
+      <p class="micro">What the bots learned</p>
+      <div id="learned-body"><p>No change proposed yet.</p></div>
+    </aside>
     <div id="legend"></div>
   </div>
   <dialog id="letter">
@@ -68,8 +73,9 @@
       <p id="letter-note" class="micro"></p>
     </form>
   </dialog>
-  <script src="vendor/leaflet.js"></script>
-  <script src="vendor/leaflet.markercluster.js"></script>
+  <script src="vendor/maplibre-gl.js"></script>
+  <script src="vendor/toytown-gl.umd.js"></script>
+  <script src="map-style.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

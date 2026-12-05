@@ -90,20 +90,7 @@ THRESH = {}
 def load_catalog():
     global CATALOG, THRESH
     base = load_json(SCHOOLS_PATH, {"boston": [], "massachusetts": []})
-    if LIVE_PATH.exists():
-        live = load_json(LIVE_PATH, {})
-        if live.get("boston"):
-            base["boston"] = live["boston"]
-            CATALOG = {
-                "boston": base["boston"],
-                "massachusetts": base.get("massachusetts", []),
-                "source": live.get("source", "cache"),
-                "asOf": live.get("asOf"),
-            }
-        else:
-            CATALOG = {**base, "source": "cache", "asOf": None}
-    else:
-        CATALOG = {**base, "source": "cache", "asOf": None}
+    CATALOG = {**base, "source": "cache", "asOf": None}
     THRESH = load_json(THRESH_PATH, {})
 
 
@@ -239,10 +226,13 @@ def apply_live(co2_rows, temp_rows):
         school = index.get(bid)
         if not school:
             continue
-        co2 = [r for r in pack["co2"] if isinstance(r.get("val"), (int, float))]
-        fresh = [r for r in co2 if r["val"] < fault and "roof" not in str(r.get("rm") or "").lower()]
+        def indoor(row):
+            room = str(row.get("rm") or "").lower()
+            return "roof" not in room
+        co2 = [r for r in pack["co2"] if isinstance(r.get("val"), (int, float)) and indoor(r)]
+        fresh = [r for r in co2 if r["val"] < fault]
         faults = [r for r in co2 if r["val"] >= fault]
-        temps = [r for r in pack["temp"] if isinstance(r.get("val"), (int, float))]
+        temps = [r for r in pack["temp"] if isinstance(r.get("val"), (int, float)) and indoor(r) and r["val"] < 110]
         air = dict(school.get("air") or {})
         if fresh:
             vals = [r["val"] for r in fresh]
@@ -500,29 +490,33 @@ def maybe_propose():
             return {"id": pending["id"], "status": "pending"}
         rows = conn.execute("SELECT target, verdict FROM feedback").fetchall()
     wrong = {}
+    edits = 0
     for row in rows:
+        key = (row["target"] or "").split(":")[-1]
         if row["verdict"] == "Wrong":
-            key = (row["target"] or "").split(":")[-1]
             wrong[key] = wrong.get(key, 0) + 1
-    target = None
-    if wrong.get("heat", 0) >= 2:
-        target = "heat"
-    elif wrong.get("air", 0) >= 2:
-        target = "air"
-    if not target:
-        return None
+        elif row["verdict"] == "Needs edit":
+            edits += 1
     before = json.loads(json.dumps(THRESH))
     after = json.loads(json.dumps(THRESH))
-    if target == "heat":
+    if wrong.get("heat", 0) >= 2:
         after["heat"]["watchF"] = min(84, int(before["heat"]["watchF"]) + 2)
         summary = f"Heat watch moves from {before['heat']['watchF']}°F to {after['heat']['watchF']}°F."
         reason = f"{wrong['heat']} Wrong marks on heat. The line was too quick to call a warm room."
         path = "heat.watchF"
-    else:
+    elif wrong.get("air", 0) >= 2:
         after["air"]["co2Watch"] = min(1500, int(before["air"]["co2Watch"]) + 100)
         summary = f"CO2 watch moves from {before['air']['co2Watch']} to {after['air']['co2Watch']} ppm."
         reason = f"{wrong['air']} Wrong marks on air. The line was too quick to call a room stuffy."
         path = "air.co2Watch"
+    elif edits >= 2:
+        after.setdefault("wording", {})
+        after["wording"]["headsUp"] = "Tell the school nurse before the day gets hotter."
+        summary = "The parent note now says: Tell the school nurse before the day gets hotter."
+        reason = f"{edits} Needs edit marks. The closing line was rewritten."
+        path = "wording.headsUp"
+    else:
+        return None
     with db() as conn:
         cur = conn.execute(
             "INSERT INTO proposals (ts, summary, path, before, after, status, reason) VALUES (?,?,?,?,?,?,?)",
