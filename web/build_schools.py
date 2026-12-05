@@ -125,7 +125,8 @@ def load_sensors():
         ts = d.get("ts") or ""
         stale = st in ("Connection Lost", "Maintenance Mode") or ts < "2026-12-04"
         room = str(d.get("rm") or "")
-        roof = "roof" in room.lower()
+        low = room.lower()
+        roof = any(word in low for word in ("roof", "bus", "outdoor", "outside", "exterior", "parking", "playground", "sidewalk"))
         grouped[bid][d["param"]].append({
             "val": d.get("val"), "room": room, "stale": stale, "roof": roof, "ts": ts, "sn": d.get("sn"),
         })
@@ -136,8 +137,6 @@ def fresh_stats(rows, indoor=True):
     use = [r for r in rows if not r["stale"] and isinstance(r["val"], (int, float))]
     stale_n = sum(1 for r in rows if r["stale"])
     pool = [r for r in use if not r["roof"]] if indoor else use
-    if not pool:
-        pool = use
     if not pool:
         return {"n": 0, "stale": stale_n, "all": len(rows)}
     vals = [r["val"] for r in pool]
@@ -331,7 +330,7 @@ def main():
             params = grouped.get(bid, {})
             co2 = fresh_stats([r for r in params.get("co2", []) if not (isinstance(r.get("val"), (int, float)) and r["val"] >= 5000)])
             pm = fresh_stats(params.get("pm_2_5", []))
-            temp = fresh_stats(params.get("temp", []), indoor=False)
+            temp = fresh_stats(params.get("temp", []), indoor=True)
             # faults: any fresh co2 above 5000, including roof
             raw = [r for r in params.get("co2", []) if not r["stale"] and isinstance(r["val"], (int, float)) and r["val"] >= 5000]
             fault = None
@@ -342,7 +341,7 @@ def main():
             over = 0
             if co2.get("n"):
                 over = sum(1 for r in params.get("co2", []) if not r["stale"] and not r["roof"] and isinstance(r["val"], (int, float)) and 1000 <= r["val"] < 5000)
-            hot_rows = [r for r in params.get("temp", []) if not r["stale"] and isinstance(r["val"], (int, float)) and r["val"] >= 78]
+            hot_rows = [r for r in params.get("temp", []) if not r["stale"] and not r["roof"] and isinstance(r["val"], (int, float)) and r["val"] >= 78]
             hot_rows.sort(key=lambda r: -r["val"])
             heat["hasSensors"] = True
             heat["hot"] = len(hot_rows)

@@ -157,21 +157,32 @@ def school_by_id(sid):
     raise HTTPException(404, "No school with that id")
 
 
+def is_classroom(room):
+    text = str(room or "").lower()
+    return not any(word in text for word in ("roof", "bus", "outdoor", "outside", "exterior", "parking", "playground", "sidewalk"))
+
+
 def evidence(s):
     bits = []
     air = s.get("air") or {}
     heat = s.get("heat") or {}
     if air.get("co2Med") is not None:
+        room = air.get("co2Room")
+        where = room if is_classroom(room) else f"{room} (outdoor, not a classroom)"
         bits.append(
-            f"Median classroom CO2 {air.get('co2Med')} ppm. Highest fresh classroom reading {air.get('co2High')} ppm in room {air.get('co2Room')}."
+            f"Median classroom CO2 {air.get('co2Med')} ppm. Highest fresh reading {air.get('co2High')} ppm in {where}."
         )
     if air.get("fault"):
         f = air["fault"]
         bits.append(f"A CO2 sensor in room {f.get('room')} read {f.get('val')} ppm. That number is not used as the room reading.")
-    rooms = heat.get("hotRooms") or []
+    rooms = [r for r in (heat.get("hotRooms") or []) if isinstance(r, list) and is_classroom(r[0])]
+    outdoor = [r for r in (heat.get("hotRooms") or []) if isinstance(r, list) and not is_classroom(r[0])]
     if rooms:
         shown = ", ".join(f"room {r[0]} at {r[1]}°F" for r in rooms[:4])
-        bits.append(f"{heat.get('hot', len(rooms))} rooms were at or above 78°F: {shown}.")
+        bits.append(f"{len(rooms)} classrooms were at or above 78°F: {shown}.")
+    if outdoor:
+        shown = ", ".join(f"{r[0]} at {r[1]}°F" for r in outdoor[:3])
+        bits.append(f"Outdoor sensors, not counted as classrooms: {shown}.")
     if heat.get("hvac"):
         bits.append(f"TerraBase HVAC field: {heat['hvac']}.")
     ast = s.get("asthma") or {}
@@ -275,8 +286,7 @@ def apply_live(co2_rows, temp_rows):
         if not school:
             continue
         def indoor(row):
-            room = str(row.get("rm") or "").lower()
-            return "roof" not in room
+            return is_classroom(row.get("rm"))
         co2 = [r for r in pack["co2"] if isinstance(r.get("val"), (int, float)) and indoor(r)]
         fresh = [r for r in co2 if r["val"] < fault]
         faults = [r for r in co2 if r["val"] >= fault]
