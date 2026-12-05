@@ -338,16 +338,19 @@ def xai(system, user, timeout=25):
         return None
 
 
-def draft_text(kind, school, email=None):
+def draft_text(kind, school, email=None, topic=None):
     name = school.get("name")
     ev = evidence(school)
+    focus = ""
+    if topic and str(topic).strip():
+        focus = " Focus on this request: " + " ".join(str(topic).split())[:400]
     system = "You write short, plain notes for parents and school staff. No jargon. Not medical advice. Cite the evidence you are given. Do not invent numbers."
     prompts = {
-        "alert": f"Write a 2-sentence alert a parent would read on their phone about {name}. Evidence: {ev}",
-        "records": f"Draft a short public-records request a parent can send about air, heat, and water at {name}. Evidence: {ev}",
-        "plan504": f"Draft a short 504-meeting request from a parent whose child has asthma at {name}. Evidence: {ev}",
-        "escalate": f"Draft a short note asking the School Committee to look at {name}. Evidence: {ev}",
-        "repair": f"Draft a facilities repair request for {name} with the room, the reading, and the source. Evidence: {ev}",
+        "alert": f"Write a 2-sentence alert a parent would read on their phone about {name}. Evidence: {ev}{focus}",
+        "records": f"Draft a short public-records request a parent can send about {name}. Evidence: {ev}{focus}",
+        "plan504": f"Draft a short 504-meeting request from a parent whose child has asthma at {name}. Evidence: {ev}{focus}",
+        "escalate": f"Draft a short note asking the School Committee to look at {name}. A public comment, about two minutes. Evidence: {ev}{focus}",
+        "repair": f"Draft a facilities repair request for {name} with the room, the reading, and the source. Evidence: {ev}{focus}",
     }
     text = xai(system, prompts[kind])
     if text:
@@ -368,7 +371,10 @@ def draft_text(kind, school, email=None):
         "escalate": f"Please put {name} on the School Committee list.\n\n{ev}\n\nA family asked for this. No child name is attached.",
         "repair": f"Repair request for {name} ({school.get('id')}).\n\n{ev}\n\nPlease check this before another hot or stuffy day. A person still has to approve it.",
     }
-    return templates[kind], "template"
+    body = templates[kind]
+    if focus:
+        body = focus.replace(" Focus on this request: ", "").strip() + "\n\n" + body
+    return body, "template"
 
 
 def insert_draft(school_id, kind, body, email=None):
@@ -385,6 +391,7 @@ class DraftIn(BaseModel):
     email: str | None = None
     asthma: bool = False
     kind: str | None = None
+    topic: str | None = None
 
 
 class FeedbackIn(BaseModel):
@@ -786,7 +793,7 @@ def bot_alert(body: DraftIn):
                 "INSERT INTO subscriptions (ts, school_id, email, asthma) VALUES (?,?,?,?)",
                 (now(), body.schoolId, body.email, 1 if body.asthma else 0),
             )
-    text, via = draft_text("alert", school, body.email)
+    text, via = draft_text("alert", school, body.email, body.topic)
     draft_id = insert_draft(body.schoolId, "alert", text, body.email)
     audit("parent-alert", "draft", f"#{draft_id} {school['name']} via {via}")
     return {"id": draft_id, "status": "draft", "body": text, "via": via}
@@ -796,7 +803,7 @@ def bot_alert(body: DraftIn):
 def bot_letter(body: DraftIn):
     kind = body.kind if body.kind in ("records", "plan504") else "records"
     school = school_by_id(body.schoolId)
-    text, via = draft_text(kind, school)
+    text, via = draft_text(kind, school, topic=body.topic)
     draft_id = insert_draft(body.schoolId, kind, text)
     audit("letter", "draft", f"#{draft_id} {kind} {school['name']} via {via}")
     return {"id": draft_id, "status": "draft", "kind": kind, "body": text, "via": via}
@@ -805,7 +812,7 @@ def bot_letter(body: DraftIn):
 @app.post("/api/bots/escalate")
 def bot_escalate(body: DraftIn):
     school = school_by_id(body.schoolId)
-    text, via = draft_text("escalate", school)
+    text, via = draft_text("escalate", school, topic=body.topic)
     draft_id = insert_draft(body.schoolId, "escalate", text)
     audit("escalation", "draft", f"#{draft_id} {school['name']} via {via}")
     return {"id": draft_id, "status": "draft", "body": text, "via": via}
@@ -814,7 +821,7 @@ def bot_escalate(body: DraftIn):
 @app.post("/api/bots/repair")
 def bot_repair(body: DraftIn):
     school = school_by_id(body.schoolId)
-    text, via = draft_text("repair", school)
+    text, via = draft_text("repair", school, topic=body.topic)
     draft_id = insert_draft(body.schoolId, "repair", text)
     audit("facilities", "draft", f"#{draft_id} {school['name']} via {via}")
     return {"id": draft_id, "status": "draft", "body": text, "via": via}

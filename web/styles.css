@@ -198,6 +198,14 @@ button { cursor: pointer; }
 .draft { white-space: pre-wrap; margin: 8px 0; }
 .job-photo { width: 100%; border-radius: 8px; margin: 8px 0; }
 .plain-list { margin: 8px 0; padding-left: 18px; }
+.quiet { color: var(--muted); font-size: 14px; margin: 12px 0 4px; }
+.verdict { border-top: 1px solid var(--line); padding: 12px 0 4px; }
+.verdict-line { display: flex; gap: 8px; align-items: center; margin: 0 0 6px; font-size: 20px; letter-spacing: -0.03em; }
+.verdict.good .verdict-line { color: #1c7a45; }
+.verdict.watch .verdict-line { color: #8a5a00; }
+.verdict.bad .verdict-line { color: #8a4038; }
+.meter { position: relative; height: 10px; margin: 10px 0 4px; border-radius: 99px; background: linear-gradient(90deg, #3DDC97 0 33%, #FFD23F 33% 66%, #FF8B7B 66% 100%); }
+.meter i { position: absolute; top: -4px; width: 4px; height: 18px; background: #111; border-radius: 2px; }
 .close {
   float: right;
   border-radius: 999px;

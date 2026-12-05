@@ -200,6 +200,7 @@
     return '<span class="badge ' + kind + '">' + esc(label) + "</span>";
   }
   function fb(key) {
+    if (state.mode !== "school" && state.mode !== "admin") return "";
     const cur = state.feedback[key] || "";
     return '<div class="fb" role="group" aria-label="Feedback">' +
       ["Correct", "Wrong", "Needs edit", "Missing evidence"].map((label) =>
@@ -376,6 +377,7 @@
       '<button type="button" class="' + (b.suggest ? "dark" : "light") + '" data-act="' + esc(b.act) + '"' +
       (b.issue ? ' data-issue="' + esc(b.issue) + '"' : "") +
       (b.learn ? ' data-learn="' + esc(b.learn) + '"' : "") +
+      (b.topic ? ' data-topic="' + esc(b.topic) + '"' : "") +
       ">" + esc(b.label) + "</button>"
     ).join("") + "</div>";
   }
@@ -390,7 +392,7 @@
   function panelShell(micro, title, status, why, body) {
     return '<button type="button" class="close" id="panel-close">Close</button>' +
       '<p class="micro">' + esc(micro) + "</p><h2>" + esc(title) + "</h2>" +
-      '<p class="status-line">' + esc(status) + "</p>" +
+      (status ? '<p class="status-line">' + esc(status) + "</p>" : "") +
       (why ? "<p>" + esc(why) + "</p>" : "") +
       (state.banner ? '<p class="note">' + esc(state.banner) + "</p>" : "") +
       (body || "");
@@ -401,9 +403,128 @@
   }
   function parentDraft(id) {
     const pack = state.serverDrafts[id] || {};
-    if (pack.alert && pack.alert.status !== "sent") return Object.assign({ slot: "alert" }, pack.alert);
-    if (pack.escalate && pack.escalate.status !== "sent") return Object.assign({ slot: "escalate" }, pack.escalate);
+    const slots = ["alert", "ask", "fix", "committee", "records", "escalate"];
+    for (let i = 0; i < slots.length; i += 1) {
+      const slot = slots[i];
+      const draft = pack[slot];
+      if (draft && draft.status !== "sent") return Object.assign({ slot: slot }, draft);
+    }
     return null;
+  }
+  function rnd(n) {
+    const x = Number(n);
+    return Number.isFinite(x) ? String(Math.round(x)) : "";
+  }
+  function classTemp(s) {
+    const rooms = (s.heat && s.heat.hotRooms) || [];
+    const indoor = rooms.filter((r) => r && r[0] && !/nurse|bus|outdoor|roof|outside/i.test(String(r[0])));
+    if (indoor.length) return indoor[0][1];
+    if (s.heat && s.heat.tempRoom && !/nurse|bus|outdoor|roof|outside/i.test(s.heat.tempRoom)) return s.heat.tempHigh;
+    return s.heat ? s.heat.tempMed || s.heat.tempHigh : null;
+  }
+  function meter(pct) {
+    const left = Math.max(2, Math.min(98, pct));
+    return '<div class="meter" aria-hidden="true"><i style="left:' + left + '%"></i></div>';
+  }
+  function place(value, greenMax, amberMax) {
+    const v = Number(value) || 0;
+    if (v <= greenMax) return (v / Math.max(greenMax, 1)) * 33;
+    if (v <= amberMax) return 33 + ((v - greenMax) / Math.max(amberMax - greenMax, 1)) * 33;
+    return Math.min(97, 66 + ((v - amberMax) / Math.max(amberMax, 1)) * 33);
+  }
+  function verdictButtons(level, topic) {
+    if (level === "good") {
+      return pilotButtons([{ act: "alert", topic: topic, label: "Alert me if this changes" }]);
+    }
+    if (level === "watch") {
+      return pilotButtons([
+        { act: "alert", topic: topic, label: "Alert me", suggest: true },
+        { act: "ask", topic: topic, label: "Ask the school about it" }
+      ]);
+    }
+    return pilotButtons([
+      { act: "alert", topic: topic, label: "Alert me if it gets worse", suggest: true },
+      { act: "fix", topic: topic, label: "Ask the school to fix it" },
+      { act: "committee", topic: topic, label: "Take it to the School Committee" }
+    ]);
+  }
+  function cardShell(level, icon, title, line, bar, buttons, evidence) {
+    return '<article class="verdict ' + level + '"><p class="verdict-line"><span class="vic" aria-hidden="true">' + icon + '</span>' + esc(title) + "</p>" +
+      "<p>" + esc(line) + "</p>" + bar + buttons +
+      '<details class="evidence"><summary>See the evidence</summary>' + evidence + "</details></article>";
+  }
+  function waterHidden(s) {
+    const w = s.water;
+    if (!w) return "missing";
+    const text = w.text || "";
+    if (/not transcribed/i.test(text) || w.state === "unopened") return "untranscribed";
+    if ((/no table|not in the public folder|no SY20/i.test(text)) && w.leadPpb == null) return "missing";
+    return "";
+  }
+  function parentCards(s) {
+    const tone = tierOf(s);
+    const cards = [];
+    const missing = [];
+    if (s.air && (s.air.co2Med != null || s.air.co2High != null)) {
+      const level = tone.airSevere ? "bad" : tone.airWatch ? "watch" : "good";
+      const med = rnd(s.air.co2Med);
+      const high = rnd(s.air.co2High);
+      const title = level === "good" ? "Air is good today" : level === "watch" ? "Keep an eye on it" : "Needs action";
+      const line = level === "good"
+        ? "Classroom air is " + med + " ppm, well under " + T.air.co2Watch + ", where rooms start to feel stuffy."
+        : "One classroom reached " + high + " ppm. Rooms start to feel stuffy at " + T.air.co2Watch + ".";
+      const ev = "<p>Median " + esc(s.air.co2Med) + " ppm. Highest " + esc(s.air.co2High) + " ppm in " + esc(roomLabel(s.air.co2Room)) + ".</p>" +
+        "<p>" + esc(s.air.co2N) + " fresh sensors. PM2.5 median " + esc(s.air.pmMed) + ".</p>" +
+        (s.air.fault ? "<p>A sensor in " + esc(roomLabel(s.air.fault.room)) + " read " + esc(s.air.fault.val) + " ppm. That number is not the room reading.</p>" : "") +
+        "<p class=\"note\">TerraBase, about 10:09 AM ET on Dec 5, 2026. Moderate starts at " + T.air.co2Watch + " ppm.</p>";
+      cards.push(cardShell(level, "Air", title, line, meter(place(s.air.co2High || s.air.co2Med, T.air.co2Watch, T.air.co2Severe)), verdictButtons(level, "Classroom air at " + s.name), ev));
+    } else if (s.region !== "ma") missing.push("classroom air");
+    if (s.heat && (s.heat.tempHigh != null || s.heat.tempMed != null)) {
+      const level = tone.heatSevere ? "bad" : tone.heatWatch ? "watch" : "good";
+      const high = rnd(classTemp(s));
+      const title = level === "bad" ? "Too hot in class today: needs action" : level === "watch" ? "Keep an eye on it" : "Temperature is good today";
+      const line = level === "good"
+        ? "Classrooms stayed around " + rnd(s.heat.tempMed) + "°F, under " + T.heat.watchF + "°F."
+        : "Some classrooms hit " + high + "°F. Above " + T.heat.watchF + "°F is too hot to learn well.";
+      const rooms = (s.heat.hotRooms || []).map((r) => esc(roomLabel(r[0])) + " " + r[1] + "°F").join(" · ");
+      const ev = "<p>" + (rooms || "No room was over the line.") + "</p><p class=\"note\">78°F is the line for High. Council list: 2025 docket 0149.</p>";
+      cards.push(cardShell(level, "Heat", title, line, meter(place(classTemp(s), T.heat.watchF, T.heat.severeRoomF)), verdictButtons(level, "Classroom temperature at " + s.name), ev));
+    } else missing.push("temperature");
+    if (s.asthma && s.asthma.prev != null) {
+      const level = tone.asthmaSevere ? "bad" : tone.asthmaWatch ? "watch" : "good";
+      const prev = rnd(s.asthma.prev);
+      const title = level === "good" ? "Asthma looks usual today" : level === "watch" ? "Keep an eye on it" : "Needs action";
+      const line = level === "bad"
+        ? prev + "% of students in the nurse file have asthma, and the building also has a heat or air problem."
+        : prev + "% of students in the nurse file have asthma. The state average is " + T.stateAsthmaAverage + "%.";
+      const ev = "<p>" + esc(s.asthma.pctile) + "th percentile. Nurse-file enrollment about " + esc(s.asthma.enr) + ".</p><p class=\"note\">MA DPH school-nurse file, MassDEP workbook updated Dec 5, 2025.</p>";
+      cards.push(cardShell(level, "Asthma", title, line, meter(place(s.asthma.prev, T.stateAsthmaAverage, 20)), verdictButtons(level, "Asthma at " + s.name), ev));
+    } else missing.push("asthma");
+    const waterGap = waterHidden(s);
+    if (!waterGap && s.water) {
+      const level = tone.waterSevere ? "bad" : tone.waterWatch ? "watch" : "good";
+      const lead = s.water.leadPpb;
+      const title = level === "good" ? "Water is good today" : level === "watch" ? "Keep an eye on it" : "Needs action";
+      const line = lead == null
+        ? "A fountain at this school needs a look."
+        : level === "bad"
+          ? "Lead is " + rnd(lead) + " µg/L. The action level is " + T.water.leadActionPpb + "."
+          : "The highest lead we have is " + lead + " µg/L, under the " + T.water.leadActionPpb + " µg/L action level.";
+      const ev = "<p>" + esc(s.water.text || "") + "</p>" + (s.water.date ? "<p class=\"note\">Sampled " + esc(s.water.date) + ".</p>" : "");
+      cards.push(cardShell(level, "Water", title, line, meter(place(lead || 0, T.water.leadActionPpb, T.water.leadActionPpb)), verdictButtons(level, "Drinking water at " + s.name), ev));
+    } else if (s.water || s.region === "boston") missing.push("water");
+    if (s.buildbps) {
+      const title = "Keep an eye on it: this hasn't been checked since 2015.";
+      const line = "Ventilation was " + (s.buildbps.vent || "not rated") + ". Air quality was " + (s.buildbps.aq || "not rated") + ".";
+      const buttons = pilotButtons([
+        { act: "fix", topic: "Ask the principal and facilities for a current ventilation inspection at " + s.name + ".", label: "Ask for a new air check", suggest: true },
+        { act: "records", topic: "Public records request for the latest ventilation and HVAC report at " + s.name + ", and the work done since 2015.", label: "Request the records" },
+        { act: "committee", topic: "A two-minute public comment: ventilation at " + s.name + " has not been checked since 2015.", label: "Take it to the School Committee" }
+      ]);
+      cards.push(cardShell("watch", "Check", title, line, meter(70), buttons, "<p>BuildBPS visit, 2015. Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ".</p>"));
+    }
+    if (s.simulated && Object.keys(s.simulated).length) missing.push("building systems");
+    return { cards: cards.join(""), missing: missing };
   }
   function parentSuggestion(s) {
     const tone = tierOf(s);
@@ -414,21 +535,19 @@
   function parentPanel() {
     const s = byId(state.selected || state.childSchool || LIFE.demoSchoolId);
     if (!s) return "";
-    const sensor = plainStatus(s);
-    const issue = issuesFor(s.id)[0];
+    const pack = parentCards(s);
     const draft = parentDraft(s.id);
     const saved = state.childSchool === s.id
       ? '<p class="note">This is your child\'s school.</p>'
       : '<p><button type="button" class="textish" data-act="save-child">Save as my child\'s school</button></p>';
-    const repair = issue ? '<p class="note">' + esc(issue.statusLine) + "</p>" : "";
-    const actions = draft
+    const draftHtml = draft
       ? '<p class="draft">' + esc(draft.body) + "</p>" + pilotButtons([{ act: "approve-draft", label: "Approve", suggest: true }])
-      : pilotButtons([
-        { act: "alert", label: "Alert me", suggest: parentSuggestion(s) === "alert" },
-        { act: "write", label: "Write to the school", suggest: parentSuggestion(s) === "write" },
-        { act: "committee", label: "Take it to the School Committee", suggest: parentSuggestion(s) === "committee" }
-      ]);
-    return panelShell("Parent", s.name, sensor.label, sensor.why, saved + repair + actions + evidenceBlock(s));
+      : "";
+    const quiet = pack.missing.length
+      ? '<p class="quiet">Some checks aren\'t public yet for this school (' + esc(pack.missing.join(", ")) + ").</p>" +
+        pilotButtons([{ act: "records", topic: "Public records for what is not public yet at " + s.name + ": " + pack.missing.join(", ") + ".", label: "Ask for this data", suggest: true }])
+      : "";
+    return panelShell("Parent", s.name, "", "", saved + draftHtml + pack.cards + quiet);
   }
   function schoolButtons(issue) {
     if (issue.suggested === "approve" && (issue.draftAction === "repair" || issue.draftAction === "fixed" || issue.draftAction === "tell")) {
@@ -472,6 +591,20 @@
       { act: "learn", learn: waiting && waiting.id, label: "Approve what the bots learned", suggest: suggest !== "budget" && suggest !== "assign" && !!waiting }
     ]);
   }
+  function learnedBlock() {
+    const rows = LEARN || [];
+    const body = rows.length
+      ? rows.slice(0, 3).map((p) =>
+        "<p><strong>" + esc(p.summary) + "</strong></p>" +
+        (p.detail ? "<p>" + esc(p.detail) + "</p>" : "") +
+        (p.reason ? '<p class="note">' + esc(p.reason) + "</p>" : "") +
+        (p.status === "pending"
+          ? '<div class="actions"><button type="button" class="dark" data-learn="' + p.id + '">Approve</button><button type="button" class="light" data-reject="' + p.id + '">Reject</button></div>'
+          : '<p class="note">' + esc(p.status) + "</p>")
+      ).join("")
+      : "<p>Nothing proposed yet.</p>";
+    return '<div class="block"><h3>What the bots learned</h3>' + body + "</div>";
+  }
   function adminPanel() {
     const top = (DATA.boston || []).slice().sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 10);
     const requests = openRequests();
@@ -486,7 +619,7 @@
       "Citywide",
       requests.length ? "Open requests are waiting" : "Nothing is waiting on you",
       focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first.",
-      adminButtons(focus) +
+      adminButtons(focus) + learnedBlock() +
       '<div class="block"><h3>Top 10 riskiest schools</h3>' + list + "</div>" +
       '<div class="block"><h3>Oldest open requests</h3>' + reqs + "</div>" +
       evidenceBlock(focus && byId(focus.schoolId))
@@ -545,6 +678,8 @@
     document.querySelectorAll("[data-filter]").forEach((btn) => {
       btn.setAttribute("aria-pressed", String(state.filters.has(btn.dataset.filter)));
     });
+    const learned = document.getElementById("learned");
+    if (learned) learned.hidden = true;
   }
 
   function redraw() {
@@ -797,7 +932,7 @@
       reader.readAsDataURL(file);
     });
   }
-  function parentAct(act) {
+  function parentAct(act, topic) {
     const s = byId(state.selected || state.childSchool || LIFE.demoSchoolId);
     if (!s) return;
     if (act === "approve-draft") {
@@ -805,30 +940,20 @@
       if (draft) approveDraft(s.id, draft.slot);
       return;
     }
-    if (act === "alert") {
-      api("/api/bots/alert", { schoolId: s.id, email: "", asthma: state.asthma }).then((d) => {
-        state.alerts.add(s.id);
-        rememberDraft(s.id, "alert", d, "");
-        log("Alert drafted. Approve it to log the send.");
-        renderPanel();
-      }).catch((err) => { state.banner = err.message; renderPanel(); });
-      return;
-    }
-    if (act === "write") {
-      const tone = tierOf(s);
-      state.letterKind = (state.asthma || tone.asthmaSevere || tone.asthmaWatch) ? "plan504" : "records";
-      api("/api/bots/letter", { schoolId: s.id, kind: state.letterKind }).then((d) => {
-        state.letterDraft = d;
-        document.getElementById("letter-title").textContent = state.letterKind === "plan504" ? "504 letter" : "Records letter";
-        document.getElementById("letter-body").innerText = d.body;
-        document.getElementById("letter-note").textContent = "Draft only. Approve to write the audit log. Nothing is emailed.";
-        document.getElementById("letter").showModal();
-      }).catch((err) => { state.banner = err.message; renderPanel(); });
-      return;
-    }
-    api("/api/bots/escalate", { schoolId: s.id }).then((d) => {
-      rememberDraft(s.id, "escalate", d);
-      log("Escalation drafted. Approve to log it.");
+    const note = topic || "";
+    const calls = {
+      alert: ["/api/bots/alert", { schoolId: s.id, email: "", asthma: state.asthma, topic: note }, "alert"],
+      ask: ["/api/bots/letter", { schoolId: s.id, kind: "records", topic: note }, "ask"],
+      write: ["/api/bots/letter", { schoolId: s.id, kind: "records", topic: note }, "ask"],
+      fix: ["/api/bots/repair", { schoolId: s.id, topic: note }, "fix"],
+      records: ["/api/bots/letter", { schoolId: s.id, kind: "records", topic: note }, "records"],
+      committee: ["/api/bots/escalate", { schoolId: s.id, topic: note }, "committee"]
+    };
+    const spec = calls[act] || calls.committee;
+    api(spec[0], spec[1]).then((d) => {
+      if (act === "alert") state.alerts.add(s.id);
+      rememberDraft(s.id, spec[2], d, "");
+      log("Draft ready. Approve it to log the send.");
       renderPanel();
     }).catch((err) => { state.banner = err.message; renderPanel(); });
   }
@@ -850,8 +975,8 @@
       redraw();
       return;
     }
-    if (act === "alert" || act === "write" || act === "committee" || act === "approve-draft") {
-      parentAct(act);
+    if (act === "alert" || act === "ask" || act === "write" || act === "fix" || act === "records" || act === "committee" || act === "approve-draft") {
+      parentAct(act, t.dataset.topic || "");
       return;
     }
     if (act === "learn") {
