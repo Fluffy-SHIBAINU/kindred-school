@@ -60,11 +60,19 @@ flowchart LR
   human --> rescore[Rescoring]
 ```
 
-Each Correct, Wrong, Needs edit, or Missing evidence mark is saved, then posted in the background to `BOT_WEBHOOK_URL` when that variable is set. The request sends the header `X-Bot-Secret` with the value of `BOT_WEBHOOK_SECRET`, waits at most 5 seconds, and a failure is only written to the log. The bot can also poll `GET /api/bot/feedback?since=<iso>`.
+Each Correct, Wrong, Needs edit, or Missing evidence mark is saved, then posted in the background to `BOT_WEBHOOK_URL` when that variable is set. The request sends `X-Kindred-Signature: t=<unix>,v1=<hex HMAC-SHA256 of t. plus the raw JSON body>` using `BOT_WEBHOOK_SECRET`, waits at most 5 seconds, and a failure is only written to the log. The bot can also poll `GET /api/bot/feedback?since=<iso>`.
 
 Kindred AI Bot sends a proposal to `POST /api/bot/proposals`. Both of those routes require `Authorization: Bearer` and `BOT_TOKEN`. A missing or wrong token is 401. The proposal lands in the same list as the fallback learner, labeled **Proposed by Kindred AI Bot** plus the bot's name, with the reason underneath. Approve writes `thresholds.json` and scores the map again. Reject does not.
 
 `BOT_WEBHOOK_URL` is the bot's inbound hook. `BOT_WEBHOOK_SECRET` is the shared secret on that hook. `BOT_TOKEN` is the bearer token the bot uses to call this site, and the switch that turns the fallback learner off.
+
+## Mail
+
+Approve & send can hand the letter to Resend. `SEND_MODE` defaults to `demo`: the message goes to `DEMO_INBOX` instead of the real recipient, and the letter says `Intended recipient:`. `SEND_MODE=live` is the only mode that uses the real address. With no `RESEND_API_KEY`, nothing is posted and the card says `sent (simulated)`.
+
+`MAIL_FROM` defaults to `Kindred AI School <onboarding@resend.dev>`. `REPLY_TO` is optional. Use `{id}` in it when the reply address should carry the request id, such as `requests+{id}@domain`. The requester's own email is never written into the letter.
+
+In demo mode, about 10 seconds after send, one timer adds a simulated reply to the thread, marks the request responded, and rings the bell. `POST /api/inbound/email` is there for a later real reply. It accepts `{to, from, subject, text}`, reads the id from `req-<id>@` or `+<id>@`, and accepts either `Authorization: Bearer` with `BOT_TOKEN` or the same `X-Kindred-Signature`.
 
 ## Real and simulated
 

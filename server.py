@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import mailer
 import os
 import sqlite3
 import statistics
@@ -15,7 +16,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -120,6 +121,9 @@ def init_db():
         ensure_column(conn, "proposals", "evidence", "TEXT")
         ensure_column(conn, "repair_requests", "request_type", "TEXT")
         ensure_column(conn, "repair_requests", "trade", "TEXT")
+        ensure_column(conn, "care_requests", "thread", "TEXT")
+        ensure_column(conn, "care_requests", "delivery", "TEXT")
+        ensure_column(conn, "care_requests", "intended", "TEXT")
 
 
 def ensure_column(conn, table, name, typedef):
@@ -1665,6 +1669,12 @@ def public_care(row):
     except json.JSONDecodeError:
         times = {}
     school = find_school(row["school_code"])
+    try:
+        thread = json.loads(row["thread"] or "[]")
+    except (json.JSONDecodeError, KeyError, IndexError):
+        thread = []
+    if not isinstance(thread, list):
+        thread = []
     return {
         "id": row["id"],
         "ts": row["ts"],
@@ -1682,6 +1692,9 @@ def public_care(row):
         "builder": row["builder"] or "",
         "quote": row["quote"] or "",
         "note": row["note"] or "",
+        "thread": thread,
+        "delivery": row["delivery"] or "",
+        "intended": row["intended"] or "",
     }
 
 
@@ -1746,7 +1759,7 @@ def create_care(body: CareIn):
         urgency = int((school or {}).get("score") or 40)
     except (TypeError, ValueError):
         urgency = 40
-    saved = insert_care(role, code, action, title, recipient, draft, "in_progress", {"in_progress": clock_now()}, urgency)
+    saved = insert_care(role, code, action, title, recipient, draft, "drafting", {"drafting": clock_now()}, urgency)
     audit("human", "care", f"#{saved['id']} {code} {action}")
     return saved
 
@@ -1763,14 +1776,28 @@ def send_care(request_id: int, body: CareSend | None = None):
             times = {}
         times["sent"] = clock_now()
         draft = ((body.draft if body else None) or row["draft"] or "").strip()
+        role_label = "parent" if (row["role"] or "") == "parent" else "school admin"
+        school = find_school(row["school_code"])
+        school_name = (school or {}).get("name") or row["school_code"]
+        mailed = mailer.deliver(row["title"] or "Request", role_label, school_name, row["recipient"] or "", draft, request_id)
+        try:
+            thread = json.loads(row["thread"] or "[]")
+        except json.JSONDecodeError:
+            thread = []
+        if not isinstance(thread, list):
+            thread = []
+        thread.append({"from": "Kindred AI School", "at": times["sent"], "text": mailed["text"]})
         conn.execute(
-            "UPDATE care_requests SET status='sent', draft=?, step_times=? WHERE id=?",
-            (draft, json.dumps(times), request_id),
+            """UPDATE care_requests
+               SET status='sent', draft=?, step_times=?, thread=?, delivery=?, intended=?
+               WHERE id=?""",
+            (draft, json.dumps(times), json.dumps(thread), mailed["delivery"], mailed["intended"], request_id),
         )
         row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
     saved = public_care(row)
-    audit("human", "send", f"Sent #{request_id} to {saved['recipient']}. Nothing was emailed.")
-    schedule_care_reply(request_id)
+    audit("human", "send", f"Sent #{request_id} to {saved['recipient']} ({saved['delivery']}).")
+    if mailer.send_mode() != "live":
+        schedule_care_reply(request_id)
     return saved
 
 
@@ -1805,16 +1832,77 @@ def reply_care(request_id):
             times = json.loads(row["step_times"] or "{}")
         except json.JSONDecodeError:
             times = {}
+        try:
+            thread = json.loads(row["thread"] or "[]")
+        except json.JSONDecodeError:
+            thread = []
+        if not isinstance(thread, list):
+            thread = []
         times["responded"] = clock_now()
+        who = row["recipient"] or "the recipient"
+        thread.append({
+            "from": who,
+            "at": times["responded"],
+            "text": (
+                f"Thank you. We received the {(row['title'] or 'request').lower()} "
+                "and will follow up shortly.\n\nsimulated reply (demo)"
+            ),
+        })
         conn.execute(
-            "UPDATE care_requests SET status='responded', step_times=? WHERE id=? AND status='sent'",
-            (json.dumps(times), request_id),
+            """UPDATE care_requests
+               SET status='responded', step_times=?, thread=?
+               WHERE id=? AND status='sent'""",
+            (json.dumps(times), json.dumps(thread), request_id),
         )
         changed = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
     if not changed or changed["status"] != "responded":
         return None
-    add_notice(reply_line(changed["action"]), request_id)
+    school = find_school(changed["school_code"])
+    school_name = (school or {}).get("name") or changed["school_code"]
+    add_notice(f"{school_name} replied to your request", request_id)
     return public_care(changed)
+
+
+def request_id_from_address(value):
+    import re
+    match = re.search(r"(?:req-|\+)(\d+)@", value or "", re.I)
+    return int(match.group(1)) if match else None
+
+
+def strip_quoted(text):
+    kept = []
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith(">"):
+            break
+        lower = stripped.lower()
+        if lower.startswith("on ") and lower.endswith("wrote:"):
+            break
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def bearer_ok(authorization):
+    expected = (os.environ.get("BOT_TOKEN") or "").strip()
+    scheme, _, rest = (authorization or "").partition(" ")
+    given = rest.strip() if scheme.lower() == "bearer" else ""
+    return secret_match(given, expected)
+
+
+def signature_ok(header, raw):
+    secret = (os.environ.get("BOT_WEBHOOK_SECRET") or "").strip()
+    if not header or not secret:
+        return False
+    parts = {}
+    for piece in header.split(","):
+        if "=" not in piece:
+            continue
+        key, value = piece.split("=", 1)
+        parts[key.strip()] = value.strip()
+    stamp = parts.get("t") or ""
+    given = parts.get("v1") or ""
+    digest = hmac.new(secret.encode("utf-8"), stamp.encode("utf-8") + b"." + raw, hashlib.sha256).hexdigest()
+    return secret_match(given, digest)
 
 
 def schedule_care_reply(request_id):
@@ -1848,11 +1936,106 @@ def list_notices():
     return {"notices": [{"id": r["id"], "ts": r["ts"], "text": r["text"], "request_id": r["request_id"], "seen": bool(r["seen"])} for r in rows]}
 
 
+@app.post("/api/inbound/email")
+async def inbound_email(request: Request, authorization: str | None = Header(default=None), x_kindred_signature: str | None = Header(default=None)):
+    raw = await request.body()
+    if not (bearer_ok(authorization) or signature_ok(x_kindred_signature, raw)):
+        raise HTTPException(401, "Unauthorized")
+    try:
+        body = json.loads(raw.decode("utf-8") or "{}")
+    except json.JSONDecodeError:
+        raise HTTPException(400, "JSON body required")
+    request_id = request_id_from_address(body.get("to") or "")
+    if not request_id:
+        raise HTTPException(400, "No request id in the To address")
+    row = load_care(request_id)
+    text = strip_quoted(body.get("text") or "")
+    if not text:
+        raise HTTPException(400, "text is required")
+    try:
+        thread = json.loads(row["thread"] or "[]")
+    except json.JSONDecodeError:
+        thread = []
+    if not isinstance(thread, list):
+        thread = []
+    try:
+        times = json.loads(row["step_times"] or "{}")
+    except json.JSONDecodeError:
+        times = {}
+    times["responded"] = clock_now()
+    thread.append({"from": (body.get("from") or "reply").strip(), "at": times["responded"], "text": text})
+    with db() as conn:
+        conn.execute(
+            "UPDATE care_requests SET status='responded', step_times=?, thread=? WHERE id=?",
+            (json.dumps(times), json.dumps(thread), request_id),
+        )
+    school = find_school(row["school_code"])
+    school_name = (school or {}).get("name") or row["school_code"]
+    add_notice(f"{school_name} replied to your request", request_id)
+    return public_care(load_care(request_id))
+
+
 @app.post("/api/notices/seen")
 def see_notices():
     with db() as conn:
         conn.execute("UPDATE notices SET seen=1 WHERE seen=0")
     return list_notices()
+
+
+def load_care(request_id):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "No request")
+    return row
+
+
+@app.post("/api/care/{request_id}/approve")
+def approve_care(request_id: int):
+    row = load_care(request_id)
+    urgency = max(int(row["urgency"] or 0), 95)
+    with db() as conn:
+        conn.execute(
+            "UPDATE care_requests SET approved=1, urgency=? WHERE id=?",
+            (urgency, request_id),
+        )
+    audit("human", "priority", f"Approved priority on request #{request_id}.")
+    return public_care(load_care(request_id))
+
+
+@app.post("/api/care/{request_id}/assign")
+def assign_care(request_id: int):
+    load_care(request_id)
+    with db() as conn:
+        conn.execute(
+            "UPDATE care_requests SET approved=1, builder=? WHERE id=?",
+            (BUILDER_NAME, request_id),
+        )
+    audit("human", "assign", f"Assigned {BUILDER_NAME} to request #{request_id}.")
+    return public_care(load_care(request_id))
+
+
+@app.post("/api/care/{request_id}/reply")
+def reply_to_care(request_id: int):
+    row = load_care(request_id)
+    try:
+        times = json.loads(row["step_times"] or "{}")
+    except json.JSONDecodeError:
+        times = {}
+    if row["status"] not in ("responded", "done"):
+        times["responded"] = clock_now()
+        status = "responded"
+    else:
+        status = row["status"]
+    note = "District Admin replied."
+    with db() as conn:
+        conn.execute(
+            "UPDATE care_requests SET status=?, step_times=?, note=? WHERE id=?",
+            (status, json.dumps(times), note, request_id),
+        )
+    add_notice("District Admin replied about " + (row["title"] or "a request"), request_id)
+    audit("human", "reply", f"Replied to request #{request_id}. Nothing was emailed.")
+    return public_care(load_care(request_id))
 
 
 @app.post("/api/bot/repair-requests/{request_id}/builders")

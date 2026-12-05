@@ -649,22 +649,39 @@
     })));
   }
   function statusPill(status) {
-    const label = { in_progress: "In progress", sent: "Sent", responded: "Responded", done: "Done" }[status] || status;
-    return '<span class="pill pill-' + esc(status) + '">' + esc(label) + "</span>";
+    const key = status === "drafting" || status === "in_progress" ? "in_progress" : status;
+    const label = { in_progress: "In progress", sent: "Sent", responded: "Responded", done: "Done" }[key] || status;
+    return '<span class="pill pill-' + esc(key) + '">' + esc(label) + "</span>";
   }
   function progressHtml(item) {
-    const steps = [["in_progress", "In progress"], ["sent", "Sent"], ["responded", "Responded"], ["done", "Done"]];
-    const at = steps.findIndex((step) => step[0] === item.status);
+    const steps = [["drafting", "In progress"], ["sent", "Sent"], ["responded", "Responded"], ["done", "Done"]];
+    const status = item.status === "in_progress" ? "drafting" : item.status;
+    const at = steps.findIndex((step) => step[0] === status);
     const times = item.step_times || {};
-    return '<div class="steps">' + steps.map((step, i) =>
-      '<div class="step' + (i <= at ? " on" : "") + (i === at ? " cur " + step[0] : "") + '"><i></i><span>' + step[1] + "</span><small>" + esc(times[step[0]] || "") + "</small></div>"
+    return '<div class="steps">' + steps.map((step, i) => {
+      const stamp = times[step[0]] || (step[0] === "drafting" ? times.in_progress : "") || "";
+      return '<div class="step' + (i <= at ? " on" : "") + (i === at ? " cur " + (step[0] === "drafting" ? "in_progress" : step[0]) : "") + '"><i></i><span>' + step[1] + "</span><small>" + esc(stamp) + "</small></div>";
+    }).join("") + "</div>";
+  }
+  function threadHtml(item) {
+    const rows = item.thread || [];
+    if (!rows.length) return "";
+    return '<div class="thread">' + rows.map((msg) =>
+      '<p><strong>' + esc(msg.from || "") + '</strong> <small>' + esc(msg.at || "") + "</small><br>" + esc(msg.text || "") + "</p>"
     ).join("") + "</div>";
+  }
+  function mailNote(item) {
+    if (!item) return "";
+    let html = "";
+    if (item.intended) html += '<p class="note">Intended recipient: ' + esc(item.intended) + "</p>";
+    if (item.delivery === "simulated") html += '<p class="note">sent (simulated)</p>';
+    return html;
   }
   function myRequests() {
     const rows = (CARE || []).filter((item) => item.role === state.mode);
     if (!rows.length) return "";
     return '<div class="block"><h3>My requests</h3>' + rows.slice(0, 6).map((item) =>
-      '<article class="req"><p><strong>' + esc(item.title) + "</strong> " + statusPill(item.status) + '</p><p class="note">' + esc(item.school_name) + "</p>" + progressHtml(item) + "</article>"
+      '<article class="req"><p><strong>' + esc(item.title) + "</strong> " + statusPill(item.status) + '</p><p class="note">' + esc(item.school_name) + "</p>" + mailNote(item) + progressHtml(item) + threadHtml(item) + "</article>"
     ).join("") + "</div>";
   }
   function flowSlot(school, card) {
@@ -673,8 +690,8 @@
     if (flow.phase === "writing") return '<p class="shimmer">Kindred AI Bot is writing your letter…</p>';
     if (flow.phase === "sent") {
       return '<div class="sent-mark" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24" fill="none" stroke="#1c7a45" stroke-width="3"/><path class="draw" d="M14 27 l8 8 l16-16" fill="none" stroke="#1c7a45" stroke-width="3" stroke-linecap="round"/></svg></div>' +
-        "<p>Sent to " + esc(flow.recipient) + ". We'll notify you when they respond.</p>" +
-        (flow.request ? statusPill(flow.request.status) + progressHtml(flow.request) : "");
+        "<p>Sent by Kindred AI School on your behalf · we'll notify you when they reply</p>" +
+        (flow.request ? mailNote(flow.request) + statusPill(flow.request.status) + progressHtml(flow.request) + threadHtml(flow.request) : "");
     }
     const sendLabel = state.mode === "parent" ? "Send" : "Approve & send";
     return '<label class="note">Letter<textarea id="flow-draft">' + esc(flow.draft || "") + "</textarea></label>" +
