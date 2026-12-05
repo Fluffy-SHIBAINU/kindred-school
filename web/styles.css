@@ -145,10 +145,29 @@ button { cursor: pointer; }
 .key-line summary::-webkit-details-marker { display: none; }
 .key-line p { margin: 4px 0 8px 24px; font-size: 12px; color: var(--muted); }
 .kz, .kz-cluster { width: 44px; height: 44px; min-width: 44px; min-height: 44px; display: grid; place-items: center; position: relative; pointer-events: auto; cursor: pointer; }
-.kz-dim, .kz-cluster.kz-dim { filter: grayscale(1); opacity: 0.28; pointer-events: none; cursor: default; }
+.kz-dim, .kz-cluster.kz-dim, .kz-dim::before { filter: grayscale(1); opacity: 0.28; pointer-events: none !important; cursor: default; }
 .kz-dim .kz-ring, .kz-dim .kz-badge { display: none; }
 .kz { background: transparent; }
-button.kz.ks-marker { width: 44px; height: 56px; min-width: 44px; min-height: 56px; filter: none; overflow: visible; }
+button.kz.ks-marker {
+  width: 44px;
+  height: 56px;
+  min-width: 44px;
+  min-height: 56px;
+  filter: none;
+  overflow: visible;
+  pointer-events: auto;
+  cursor: pointer;
+}
+button.kz.ks-marker::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  top: -16px;
+  bottom: 0;
+  z-index: 5;
+  pointer-events: auto;
+}
 
 /* ===== Kindred School map markers ===== */
 .ks-marker {
@@ -165,6 +184,7 @@ button.kz.ks-marker { width: 44px; height: 56px; min-width: 44px; min-height: 56
   height: 44px;
   display: block;
   z-index: 2;
+  pointer-events: none;
   transform-origin: 50% 100%;
   animation: ks-bounce 1.6s ease-in-out infinite;
   animation-delay: var(--delay, 0s);
@@ -253,7 +273,7 @@ button.kz.ks-marker { width: 44px; height: 56px; min-width: 44px; min-height: 56
 .kz svg, .kz path, .kz-hit { pointer-events: auto; }
 .kz-ring { position: absolute; width: 34px; height: 34px; border-radius: 50%; border: 2px solid #E07A6A; animation: kzRing 2s ease-out infinite; pointer-events: none; }
 @keyframes kzRing { to { transform: scale(1.6); opacity: 0; } }
-.kz-badge { position: absolute; right: -2px; top: -2px; width: 18px; height: 18px; pointer-events: none; }
+.kz-badge { position: absolute; right: -2px; top: -2px; width: 18px; height: 18px; pointer-events: auto; z-index: 6; }
 .kz-badge svg { width: 18px; height: 18px; display: block; }
 .kz-q { position: absolute; font-size: 14px; font-weight: 600; color: #333; letter-spacing: 0; text-transform: none; pointer-events: none; }
 .kz-name {
@@ -274,8 +294,9 @@ button.kz.ks-marker { width: 44px; height: 56px; min-width: 44px; min-height: 56
   font-size: 13px;
   letter-spacing: 0;
   text-transform: none;
-  z-index: 6;
-  pointer-events: none;
+  z-index: 7;
+  pointer-events: auto;
+  cursor: pointer;
 }
 .kz:hover .kz-name, .kz:focus .kz-name, .kz:focus-visible .kz-name { display: block; }
 .kz-cluster.kz-unsure { background: #C5C5BE; }

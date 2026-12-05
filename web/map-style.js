@@ -247,11 +247,19 @@ window.MapStyle = (function () {
     el.addEventListener("pointerdown", keep);
     el.addEventListener("mousedown", keep);
     el.addEventListener("touchstart", keep, { passive: true });
-    el.addEventListener("click", (ev) => {
+    let openedAt = 0;
+    const openIt = (ev) => {
+      if (el.disabled || el.classList.contains("kz-dim")) return;
+      const now = Date.now();
+      if (now - openedAt < 350) return;
+      openedAt = now;
       ev.preventDefault();
+      ev.stopPropagation();
       if (!id || !pending || !pending.onSelect) return;
       pending.onSelect(id);
-    });
+    };
+    el.addEventListener("click", openIt);
+    el.addEventListener("pointerup", openIt);
   }
 
   function clusterEl(count, tier) {

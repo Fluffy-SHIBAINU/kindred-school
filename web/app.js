@@ -949,18 +949,20 @@
   function adminPanel() {
     const top = (DATA.boston || []).slice().sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 10);
     const requests = openRequests();
-    const focus = requests[0];
+    const picked = state.selected ? byId(state.selected) : null;
+    const focus = picked ? (issuesFor(picked.id)[0] || requests[0]) : requests[0];
     const list = top.map((s) => '<button type="button" class="rank-btn" data-open="' + esc(s.id) + '">' + esc(s.name) +
       "<small>" + esc(plainStatus(s).label) + "</small></button>").join("");
     const reqs = requests.length
       ? requests.slice(0, 5).map((item) => "<p><strong>" + esc(item.schoolName) + "</strong><br>" + esc(item.statusLine) + "</p>").join("")
       : "<p>No open request yet.</p>";
+    const pickedNote = picked ? '<p><button type="button" class="textish" data-act="citywide">All schools</button></p>' + evidenceBlock(picked) : "";
     return panelShell(
       "District Admin",
-      "Citywide",
-      requests.length ? "Open requests are waiting" : "Nothing is waiting on you",
-      focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first.",
-      adminButtons(focus) + learnedBlock() + routerBlock(byId((focus && focus.schoolId) || state.selected), focus && focus.suggested === "repair" ? issueRequestType(focus) : "") + staleBlock(byId((focus && focus.schoolId) || state.selected)) +
+      picked ? picked.name : "Citywide",
+      picked ? plainStatus(picked).label : (requests.length ? "Open requests are waiting" : "Nothing is waiting on you"),
+      picked ? plainStatus(picked).why : (focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first."),
+      pickedNote + adminButtons(focus) + learnedBlock() + routerBlock(byId((picked && picked.id) || (focus && focus.schoolId) || state.selected), focus && focus.suggested === "repair" ? issueRequestType(focus) : "") + staleBlock(byId((picked && picked.id) || (focus && focus.schoolId) || state.selected)) +
       '<div class="block"><h3>Top 10 riskiest schools</h3>' + list + "</div>" +
       '<div class="block"><h3>Oldest open requests</h3>' + reqs + "</div>" +
       evidenceBlock(focus && byId(focus.schoolId))
@@ -980,6 +982,11 @@
     ]);
   }
   function builderPanel() {
+    const picked = state.selected ? byId(state.selected) : null;
+    if (picked) {
+      const sensor = plainStatus(picked);
+      return panelShell("Builder", picked.name, sensor.label, sensor.why, evidenceBlock(picked) + '<p><button type="button" class="textish" data-act="citywide">All jobs</button></p>');
+    }
     const job = builderJobs()[0];
     if (!job) {
       return panelShell("Builder", LIFE.builderName || "Builder", "No job yet", "When the district assigns a repair, it shows up here.", "");
@@ -1525,6 +1532,12 @@
     const act = t.dataset.act;
     const id = t.dataset.issue;
     state.banner = "";
+    if (act === "citywide") {
+      state.selected = null;
+      state.hidePanel = false;
+      redraw();
+      return;
+    }
     if (act === "flow-start") { startFlow(t); return; }
     if (act === "flow-edit") {
       const box = document.getElementById("flow-draft");
