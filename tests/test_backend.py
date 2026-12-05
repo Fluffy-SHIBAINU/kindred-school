@@ -319,6 +319,54 @@ def test_cleanup_deletes_only_qa_rows():
     assert "QA probe request" not in titles
 
 
+def test_bad_characters_roles_and_quote_races():
+    saved = server.create_repair_request(server.RepairIn(
+        school_code="BPS-107",
+        issue="Door\x00\ud800 stuck",
+        evidence="Hall\x00",
+    ))
+    assert "\x00" not in saved["issue"]
+    assert "\ud800" not in saved["issue"]
+    assert "stuck" in saved["issue"]
+    care = server.create_care(server.CareIn(school_code="BPS-107", action="air_check", role="parent"))
+    server.send_care(care["id"], server.CareSend(draft="Please check the air\x00.", subject="Air"))
+    sent = server.public_care(server.load_care(care["id"]))
+    assert sent["status"] == "sent"
+    assert "\x00" not in sent["draft"]
+    with server.db() as conn:
+        audits = conn.execute("SELECT action FROM audit WHERE detail LIKE ?", (f"%{care['id']}%",)).fetchall()
+    assert "sent" in [row["action"] for row in audits]
+    finished = server.assign_care(care["id"], server.RoleIn(role="admin", builder="Example Builder"))
+    server.quote_care(care["id"], server.RoleIn(role="builder", amount="1200", date="2026-12-20", note="Replace the unit"))
+    accepted = server.accept_quote(care["id"], server.RoleIn(role="admin"))
+    assert accepted["quote_status"] == "accepted"
+    try:
+        server.reject_quote(care["id"], server.RoleIn(role="admin"))
+        raise AssertionError("reject after accept should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    try:
+        server.quote_care(care["id"], server.RoleIn(role="builder", amount="1400", date="2026-12-21", note="Again"))
+        raise AssertionError("re-quote after accept should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    assert server.field(server.load_care(care["id"]), "quote_status", "") == "accepted"
+    done = server.done_care(care["id"], server.RoleIn(role="builder", note="Installed"))
+    assert done["status"] == "done"
+    try:
+        server.approve_care(care["id"], server.RoleIn(role="admin"))
+        raise AssertionError("approve on a closed request should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    try:
+        server.assign_care(care["id"], server.RoleIn(role="mayor"))
+        raise AssertionError("invalid role should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 400
+    assert server.public_bot_name("Grok Bot") == "Kindred AI Bot" if hasattr(server, "public_bot_name") else server.kindred_credit("Grok Bot") == "Kindred AI Bot"
+    assert finished["builder"] == "Example Builder"
+
+
 def test_admin_inbox_groups_by_school():
     server.create_care(server.CareIn(school_code="BPS-107", action="records", role="parent"))
     server.create_care(server.CareIn(school_code="BPS-106", action="inspection", role="school"))

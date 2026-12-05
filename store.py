@@ -46,6 +46,8 @@ class Connection:
         self.postgres = postgres
 
     def __enter__(self):
+        if not self.postgres:
+            self.raw.execute("BEGIN IMMEDIATE")
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -124,7 +126,7 @@ def connect():
         raw = psycopg.connect(url)
         return Connection(raw, True)
     DATA.mkdir(exist_ok=True)
-    raw = sqlite3.connect(sqlite_path())
+    raw = sqlite3.connect(sqlite_path(), isolation_level=None)
     raw.row_factory = sqlite3.Row
     return Connection(raw, False)
 
