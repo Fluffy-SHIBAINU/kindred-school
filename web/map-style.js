@@ -1,9 +1,22 @@
-/* Toy-town basemap and Kurzgesagt-style markers.
+/* Toy-town basemap, Ghibli far zoom, and Kurzgesagt-style markers.
    Tiers, the panel, and the bots do not live here. */
 window.MapStyle = (function () {
   const look = document.createElement("style");
-  look.textContent = ".kz{background:transparent;border:0;padding:0;cursor:pointer;line-height:0}.kz-disc{display:block;width:16px;height:16px;border-radius:50%;border:3px solid #1a1a1a}.kz-green .kz-disc{background:#3DDC97}.kz-yellow .kz-disc{background:#FFD23F;width:18px;height:18px}.kz-stack{display:flex;flex-direction:column;align-items:center}.kz-ico svg{width:54px;height:54px;display:block}.kz-heat{animation:kzHeat 1.15s ease-in-out infinite;transform-origin:center}.kz-air{animation:kzDrift 2.2s ease-in-out infinite}.kz-breath{animation:kzPulse 1.4s ease-in-out infinite;transform-origin:center;transform-box:fill-box}.kz-ripple{animation:kzRipple 1.6s ease-out infinite;transform-origin:center;transform-box:fill-box}@keyframes kzHeat{50%{transform:translateY(-4px) scaleY(1.2)}}@keyframes kzDrift{50%{transform:translateX(6px)}}@keyframes kzPulse{50%{transform:scale(1.14)}}@keyframes kzRipple{0%{opacity:.85;transform:scale(.45)}100%{opacity:0;transform:scale(1.8)}}.kz-cluster{min-width:34px;height:34px;padding:0 8px;border-radius:999px;border:3px solid #1a1a1a;background:#fff;font:600 14px/1 'Inter Tight',sans-serif}.kz-cluster.kz-green{background:#3DDC97}.kz-cluster.kz-yellow{background:#FFD23F}.kz-cluster.kz-severe{background:#FF8B7B}@media (prefers-reduced-motion:reduce){.kz-heat,.kz-air,.kz-breath,.kz-ripple{animation:none}}";
+  look.textContent = ".kz{background:transparent;border:0;padding:0;cursor:pointer;line-height:0}.kz-disc{display:block;width:16px;height:16px;border-radius:50%;border:3px solid #1a1a1a}.kz-green .kz-disc{background:#3DDC97}.kz-yellow .kz-disc{background:#FFD23F;width:18px;height:18px}.kz-stack{display:flex;flex-direction:column;align-items:center}.kz-ico svg{width:54px;height:54px;display:block}.kz-heat{animation:kzHeat 1.15s ease-in-out infinite;transform-origin:center}.kz-air{animation:kzDrift 2.2s ease-in-out infinite}.kz-breath{animation:kzPulse 1.4s ease-in-out infinite;transform-origin:center;transform-box:fill-box}.kz-ripple{animation:kzRipple 1.6s ease-out infinite;transform-origin:center;transform-box:fill-box}@keyframes kzHeat{50%{transform:translateY(-4px) scaleY(1.2)}}@keyframes kzDrift{50%{transform:translateX(6px)}}@keyframes kzPulse{50%{transform:scale(1.14)}}@keyframes kzRipple{0%{opacity:.85;transform:scale(.45)}100%{opacity:0;transform:scale(1.8)}}.kz-cluster{min-width:34px;height:34px;padding:0 8px;border-radius:999px;border:3px solid #1a1a1a;background:#fff;font:600 14px/1 'Inter Tight',sans-serif}.kz-cluster.kz-green{background:#3DDC97}.kz-cluster.kz-yellow{background:#FFD23F}.kz-cluster.kz-severe{background:#FF8B7B}.ghibli-veil{position:absolute;inset:0;z-index:1;pointer-events:none;mix-blend-mode:multiply;background-repeat:repeat,no-repeat;background-size:220px 220px,cover}.maplibregl-marker{z-index:3}.maplibregl-control-container{z-index:4}@media (prefers-reduced-motion:reduce){.kz-heat,.kz-air,.kz-breath,.kz-ripple{animation:none}}";
   document.head.appendChild(look);
+
+  const TOY = {
+    land: "#F4EBD0", water: "#7EC8E3", grass: "#A8D5A2", wood: "#6BAA5E", sand: "#F6E3B4",
+    road: "#FFFFFF", road_casing: "#D9C9A3", major_road: "#FFE8A3", major_road_casing: "#E0B85C",
+    rail: "#B8B2A7", label: "#2B2D42", label_halo: "#FFFFFF", building: "#E8DCBE", building_outline: "#D9C9A3"
+  };
+  const GHIBLI = {
+    land: "#F6E7C9", water: "#9FC0D6", grass: "#D7E6C6", wood: "#C5D7AE", sand: "#F4E6C8",
+    road: "#F3E6D0", road_casing: "#E6D3B4", major_road: "#EBD7B0", major_road_casing: "#E4C99A",
+    rail: "#DDD4C8", label: "#6B5344", label_halo: "#FBF3E6", building: "#F4E6D2", building_outline: "#E7D5BC"
+  };
+  const QUIET_ROADS = ["road-service", "road-service-casing", "road-minor", "road-minor-casing", "path", "path-casing", "rail-sleepers"];
+
   const ICONS = {
     heat: '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="28" r="12" fill="#FFB703" stroke="#1A1A1A" stroke-width="3"/><g class="kz-heat" fill="none" stroke="#E85D04" stroke-width="3" stroke-linecap="round"><path d="M14 46c4-6 4-6 8 0s4 6 8 0 4-6 8 0 4 6 8 0"/><path d="M18 54c3-4 3-4 6 0s3 4 6 0 3-4 6 0 3 4 6 0"/></g></svg>',
     air: '<svg viewBox="0 0 64 64" aria-hidden="true"><g class="kz-air" fill="#D7E3EA" stroke="#1A1A1A" stroke-width="3"><ellipse cx="26" cy="34" rx="14" ry="10"/><ellipse cx="40" cy="30" rx="12" ry="9"/><rect x="16" y="34" width="30" height="10" rx="5"/></g></svg>',
@@ -14,6 +27,8 @@ window.MapStyle = (function () {
   let map = null;
   let pending = null;
   let nodes = [];
+  let veil = null;
+  let pitching = false;
 
   function styleOrFallback() {
     try {
@@ -39,6 +54,118 @@ window.MapStyle = (function () {
     };
   }
 
+  function zoomColor(far, near) {
+    return ["interpolate", ["linear"], ["zoom"], 11, far, 13, near];
+  }
+
+  function fadeIn() {
+    return ["interpolate", ["linear"], ["zoom"], 11, 0, 13, 1];
+  }
+
+  function paintColor(m, id, prop, far, near) {
+    if (!m.getLayer(id)) return;
+    try { m.setPaintProperty(id, prop, zoomColor(far, near)); } catch (err) { /* leave the layer */ }
+  }
+
+  function applyGhibli(m) {
+    const style = m.getStyle() || {};
+    const meta = (style.metadata && style.metadata["toytown:colors"]) || {};
+    const palette = (style.metadata && style.metadata["toytown:palette"]) || TOY;
+    Object.keys(meta).forEach((key) => {
+      const split = key.split("/");
+      const id = split[0];
+      const prop = split.slice(1).join("/");
+      const name = meta[key];
+      const near = palette[name] || TOY[name];
+      const far = GHIBLI[name];
+      if (near && far) paintColor(m, id, prop, far, near);
+    });
+    paintColor(m, "background", "background-color", GHIBLI.land, palette.land || TOY.land);
+    paintColor(m, "bg", "background-color", GHIBLI.land, TOY.land);
+    paintColor(m, "water", "fill-color", GHIBLI.water, palette.water || TOY.water);
+    paintColor(m, "park", "fill-color", GHIBLI.grass, TOY.grass);
+    paintColor(m, "road", "line-color", GHIBLI.road, TOY.road);
+    QUIET_ROADS.forEach((id) => {
+      if (!m.getLayer(id)) return;
+      try { m.setPaintProperty(id, "line-opacity", fadeIn()); } catch (err) { /* keep the road */ }
+    });
+    ["toytown-base-buildings", "buildings"].forEach((id) => {
+      if (!m.getLayer(id)) return;
+      try { m.setPaintProperty(id, "fill-opacity", ["interpolate", ["linear"], ["zoom"], 12.2, 0, 13, 1]); } catch (err) { /* flat is fine */ }
+    });
+    const layers = style.layers || [];
+    const water = layers.find((l) => l["source-layer"] === "water");
+    if (water && water.source && !m.getLayer("ghibli-water-deep")) {
+      const above = layers[layers.findIndex((l) => l.id === water.id) + 1];
+      try { m.setPaintProperty(water.id, "fill-opacity", ["interpolate", ["linear"], ["zoom"], 11, 0.8, 13, 1]); } catch (err) { /* opaque water is fine */ }
+      m.addLayer({
+        id: "ghibli-water-deep",
+        type: "fill",
+        source: water.source,
+        "source-layer": "water",
+        paint: {
+          "fill-color": "#4F79A0",
+          "fill-opacity": ["interpolate", ["linear"], ["zoom"], 11, 1, 13, 0]
+        }
+      }, water.id);
+      m.addLayer({
+        id: "ghibli-water-shine",
+        type: "fill",
+        source: water.source,
+        "source-layer": "water",
+        paint: {
+          "fill-color": "#E7F4FA",
+          "fill-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.45, 13, 0]
+        }
+      }, above && above.id);
+    }
+  }
+
+  function paperUrl() {
+    const canvas = document.createElement("canvas");
+    canvas.width = 180;
+    canvas.height = 180;
+    const pen = canvas.getContext("2d");
+    const img = pen.createImageData(180, 180);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const n = Math.random();
+      const v = 214 + Math.floor(n * 36);
+      img.data[i] = v;
+      img.data[i + 1] = v - 10;
+      img.data[i + 2] = v - 28;
+      img.data[i + 3] = 18 + Math.floor(n * 46);
+    }
+    pen.putImageData(img, 0, 0);
+    return canvas.toDataURL("image/png");
+  }
+
+  function addVeil(m) {
+    veil = document.createElement("div");
+    veil.className = "ghibli-veil";
+    veil.style.backgroundImage = "url(" + paperUrl() + "), linear-gradient(180deg, rgba(255, 186, 110, 0.34), rgba(255, 228, 186, 0.08) 46%, rgba(96, 132, 150, 0.08))";
+    m.getContainer().appendChild(veil);
+    syncLook();
+  }
+
+  function ghibliAmount(zoom) {
+    if (zoom <= 11) return 1;
+    if (zoom >= 13) return 0;
+    return (13 - zoom) / 2;
+  }
+
+  function syncLook() {
+    if (!map) return;
+    const amount = ghibliAmount(map.getZoom());
+    if (veil) veil.style.opacity = String(amount);
+    if (pitching) return;
+    const want = Math.round(50 * (1 - amount));
+    if (Math.abs(map.getPitch() - want) > 1.5) {
+      pitching = true;
+      map.setPitch(want);
+      pitching = false;
+    }
+  }
+
   function addExtrusion(m) {
     const layers = (m.getStyle().layers || []);
     const base = layers.find((l) => l["source-layer"] === "building" || (l.id || "").indexOf("building") >= 0);
@@ -53,7 +180,7 @@ window.MapStyle = (function () {
         "fill-extrusion-color": "#F7D7C8",
         "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 13, 0, 15, ["coalesce", ["get", "render_height"], 12]],
         "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-        "fill-extrusion-opacity": 0.92
+        "fill-extrusion-opacity": ["interpolate", ["linear"], ["zoom"], 13, 0, 13.8, 0.92]
       }
     });
   }
@@ -63,7 +190,7 @@ window.MapStyle = (function () {
     el.type = "button";
     el.className = "kz kz-" + tier;
     if (tier === "severe") {
-      el.innerHTML = '<span class="kz-stack">' + kinds.map((k) => '<span class="kz-ico">' + ICONS[k] + "</span>").join("") + "</span>";
+      el.innerHTML = '<span class="kz-stack">' + kinds.map((k) => '<span class="kz-ico">' + (ICONS[k] || "") + "</span>").join("") + "</span>";
     } else {
       el.innerHTML = '<span class="kz-disc"></span>';
     }
@@ -125,7 +252,7 @@ window.MapStyle = (function () {
       const target = group.length === 1 ? group[0].id : group.slice().sort((a, b) => (b.tier === "severe") - (a.tier === "severe"))[0].id;
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        if (group.length > 1 && zoom < 14) map.easeTo({ center: [lon, lat], zoom: Math.min(zoom + 2, 15), pitch: 50 });
+        if (group.length > 1 && zoom < 14) map.easeTo({ center: [lon, lat], zoom: Math.min(zoom + 2, 15) });
         else pending.onSelect(target);
       });
       nodes.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([lon, lat]).addTo(map));
@@ -145,9 +272,12 @@ window.MapStyle = (function () {
       });
       map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-left");
       map.on("load", () => {
+        try { applyGhibli(map); } catch (err) { /* keep the pastel base */ }
         try { addExtrusion(map); } catch (err) { /* flat style is enough */ }
+        addVeil(map);
         render();
       });
+      map.on("zoom", syncLook);
       map.on("moveend", render);
       return map;
     },
@@ -168,7 +298,7 @@ window.MapStyle = (function () {
       const box = region === "boston"
         ? [[-71.19, 42.23], [-70.98, 42.40]]
         : [[-73.5, 41.4], [-69.9, 42.9]];
-      map.fitBounds(box, { padding: 36, pitch: region === "boston" ? 48 : 20, duration: 800 });
+      map.fitBounds(box, { padding: 36, pitch: region === "boston" ? 48 : 0, duration: 800 });
     }
   };
 })();
