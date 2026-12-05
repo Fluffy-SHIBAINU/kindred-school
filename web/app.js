@@ -16,12 +16,24 @@
     signed: null,
     feedback: {},
     audit: [],
-    letterKind: null
+    letterKind: null,
+    childSchool: "",
+    mySchool: "",
+    hidePanel: false,
+    banner: ""
   };
   try { state.asthma = localStorage.getItem("hs-asthma") === "1"; } catch (e) { /* private mode */ }
+  try {
+    const role = localStorage.getItem("hs-role");
+    if (role === "parent" || role === "school" || role === "admin" || role === "builder") state.mode = role;
+    state.childSchool = localStorage.getItem("hs-child") || "";
+    state.mySchool = localStorage.getItem("hs-my-school") || "";
+  } catch (e) { /* private mode */ }
 
   let DATA = null;
   let T = null;
+  let LIFE = { demoSchoolId: "", builderName: "Rivera HVAC", issues: [] };
+  let LEARN = [];
   let map, cluster;
 
   function esc(v) {
@@ -335,45 +347,201 @@
     return '<div class="block"><h3>Audit</h3>' + state.audit.slice(0, 6).map((line) => "<p>" + esc(line) + "</p>").join("") + "</div>";
   }
 
+  function plainWhy(tone) {
+    if (tone.heatSevere || tone.heatWatch) return "A room was hot this morning.";
+    if (tone.airSevere || tone.airWatch) return "A classroom was stuffy.";
+    if (tone.waterSevere || tone.waterWatch) return "A fountain needs a look.";
+    if (tone.asthmaSevere || tone.asthmaWatch) return "More students than usual have asthma.";
+    if (tone.data) return "A sensor reading looks off.";
+    return "The lines we can see are clear.";
+  }
+  function plainStatus(s) {
+    const tone = tierOf(s);
+    if (tone.tier === "severe") return { label: "Needs action", why: plainWhy(tone) };
+    if (tone.tier === "yellow") return { label: "Keep an eye on it", why: plainWhy(tone) };
+    return { label: "Looks good today", why: "Nothing we can see is over the line." };
+  }
+  function issuesFor(id) {
+    return (LIFE.issues || []).filter((item) => item.schoolId === id).sort((a, b) => (b.urgency || 0) - (a.urgency || 0) || a.id - b.id);
+  }
+  function openRequests() {
+    return (LIFE.issues || []).filter((item) => item.status !== "notified").slice().sort((a, b) => a.id - b.id);
+  }
+  function builderJobs() {
+    const live = ["assigned", "quote_draft", "quote_ok", "done_draft", "done", "recheck_draft", "recheck", "resolve_draft", "resolved", "notice_draft"];
+    return (LIFE.issues || []).filter((item) => item.builder && live.indexOf(item.status) >= 0);
+  }
+  function pilotButtons(buttons) {
+    return '<div class="pilot-actions">' + buttons.map((b) =>
+      '<button type="button" class="' + (b.suggest ? "dark" : "light") + '" data-act="' + esc(b.act) + '"' +
+      (b.issue ? ' data-issue="' + esc(b.issue) + '"' : "") +
+      (b.learn ? ' data-learn="' + esc(b.learn) + '"' : "") +
+      ">" + esc(b.label) + "</button>"
+    ).join("") + "</div>";
+  }
+  function evidenceBlock(s) {
+    if (!s) return "";
+    return '<details class="evidence"><summary>See the evidence</summary>' + indicatorBlocks(s) + "</details>";
+  }
+  function photoHtml(issue) {
+    if (!issue || !issue.photo || String(issue.photo).indexOf("data:image/") !== 0) return "";
+    return '<img class="job-photo" alt="Photo of the finished work" src="' + esc(issue.photo) + '">';
+  }
+  function panelShell(micro, title, status, why, body) {
+    return '<button type="button" class="close" id="panel-close">Close</button>' +
+      '<p class="micro">' + esc(micro) + "</p><h2>" + esc(title) + "</h2>" +
+      '<p class="status-line">' + esc(status) + "</p>" +
+      (why ? "<p>" + esc(why) + "</p>" : "") +
+      (state.banner ? '<p class="note">' + esc(state.banner) + "</p>" : "") +
+      (body || "");
+  }
+  function approveCard(issue) {
+    return '<p class="draft">' + esc(issue.draft) + "</p>" + photoHtml(issue) +
+      pilotButtons([{ act: "approve", issue: issue.id, label: "Approve", suggest: true }]);
+  }
+  function parentDraft(id) {
+    const pack = state.serverDrafts[id] || {};
+    if (pack.alert && pack.alert.status !== "sent") return Object.assign({ slot: "alert" }, pack.alert);
+    if (pack.escalate && pack.escalate.status !== "sent") return Object.assign({ slot: "escalate" }, pack.escalate);
+    return null;
+  }
+  function parentSuggestion(s) {
+    const tone = tierOf(s);
+    if (tone.tier !== "severe" && (tone.asthmaWatch || tone.asthmaSevere)) return "write";
+    if (tone.tier === "yellow" && tone.waterWatch) return "write";
+    return "alert";
+  }
+  function parentPanel() {
+    const s = byId(state.selected || state.childSchool || LIFE.demoSchoolId);
+    if (!s) return "";
+    const sensor = plainStatus(s);
+    const issue = issuesFor(s.id)[0];
+    const draft = parentDraft(s.id);
+    const saved = state.childSchool === s.id
+      ? '<p class="note">This is your child\'s school.</p>'
+      : '<p><button type="button" class="textish" data-act="save-child">Save as my child\'s school</button></p>';
+    const repair = issue ? '<p class="note">' + esc(issue.statusLine) + "</p>" : "";
+    const actions = draft
+      ? '<p class="draft">' + esc(draft.body) + "</p>" + pilotButtons([{ act: "approve-draft", label: "Approve", suggest: true }])
+      : pilotButtons([
+        { act: "alert", label: "Alert me", suggest: parentSuggestion(s) === "alert" },
+        { act: "write", label: "Write to the school", suggest: parentSuggestion(s) === "write" },
+        { act: "committee", label: "Take it to the School Committee", suggest: parentSuggestion(s) === "committee" }
+      ]);
+    return panelShell("Parent", s.name, sensor.label, sensor.why, saved + repair + actions + evidenceBlock(s));
+  }
+  function schoolButtons(issue) {
+    if (issue.suggested === "approve" && (issue.draftAction === "repair" || issue.draftAction === "fixed" || issue.draftAction === "tell")) {
+      return approveCard(issue);
+    }
+    return pilotButtons([
+      { act: "repair", issue: issue.id, label: "Send repair request", suggest: issue.suggested === "repair" },
+      { act: "tell", issue: issue.id, label: "Tell parents", suggest: issue.suggested === "tell" },
+      { act: "fixed", issue: issue.id, label: "Mark fixed", suggest: issue.suggested === "fixed" }
+    ]);
+  }
+  function schoolPanel() {
+    const s = byId(state.selected || state.mySchool || LIFE.demoSchoolId);
+    if (!s) return "";
+    const rows = issuesFor(s.id);
+    const issue = rows[0];
+    const sensor = plainStatus(s);
+    const save = state.mySchool === s.id
+      ? ""
+      : '<p><button type="button" class="textish" data-act="save-school">Use this as my school</button></p>';
+    const list = rows.length > 1
+      ? '<ol class="plain-list">' + rows.map((item) => "<li>" + esc(item.title) + "</li>").join("") + "</ol>"
+      : "";
+    return panelShell(
+      "School Admin",
+      s.name,
+      issue && issue.suggested === "approve" ? "Ready for you" : (issue ? issue.statusLine : sensor.label),
+      issue ? issue.title : sensor.why,
+      save + list + (issue ? schoolButtons(issue) : "<p>No open repair at this school.</p>") + evidenceBlock(s)
+    );
+  }
+  function adminButtons(issue) {
+    const waiting = (LEARN || []).find((p) => p.status === "pending");
+    if (issue && issue.suggested === "approve" && (issue.draftAction === "budget" || issue.draftAction === "assign")) {
+      return approveCard(issue);
+    }
+    const suggest = issue ? issue.suggested : "";
+    return pilotButtons([
+      { act: "budget", issue: issue && issue.id, label: "Approve priority and budget", suggest: suggest === "budget" },
+      { act: "assign", issue: issue && issue.id, label: "Assign a builder", suggest: suggest === "assign" },
+      { act: "learn", learn: waiting && waiting.id, label: "Approve what the bots learned", suggest: suggest !== "budget" && suggest !== "assign" && !!waiting }
+    ]);
+  }
+  function adminPanel() {
+    const top = (DATA.boston || []).slice().sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 10);
+    const requests = openRequests();
+    const focus = requests[0];
+    const list = top.map((s) => '<button type="button" class="rank-btn" data-open="' + esc(s.id) + '">' + esc(s.name) +
+      "<small>" + esc(plainStatus(s).label) + "</small></button>").join("");
+    const reqs = requests.length
+      ? requests.slice(0, 5).map((item) => "<p><strong>" + esc(item.schoolName) + "</strong><br>" + esc(item.statusLine) + "</p>").join("")
+      : "<p>No open request yet.</p>";
+    return panelShell(
+      "Admin",
+      "Citywide",
+      requests.length ? "Open requests are waiting" : "Nothing is waiting on you",
+      focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first.",
+      adminButtons(focus) +
+      '<div class="block"><h3>Top 10 riskiest schools</h3>' + list + "</div>" +
+      '<div class="block"><h3>Oldest open requests</h3>' + reqs + "</div>" +
+      evidenceBlock(focus && byId(focus.schoolId))
+    );
+  }
+  function builderButtons(issue) {
+    if (issue.suggested === "approve" && (issue.draftAction === "quote" || issue.draftAction === "done" || issue.draftAction === "recheck")) {
+      return approveCard(issue);
+    }
+    const photo = issue.suggested === "done"
+      ? '<p class="note">Add a photo if you have one.</p><input id="job-photo" type="file" accept="image/*">'
+      : "";
+    return photo + pilotButtons([
+      { act: "quote", issue: issue.id, label: "Draft quote", suggest: issue.suggested === "quote" },
+      { act: "done", issue: issue.id, label: "Mark done and add a photo", suggest: issue.suggested === "done" },
+      { act: "recheck", issue: issue.id, label: "Request a re-check", suggest: issue.suggested === "recheck" }
+    ]);
+  }
+  function builderPanel() {
+    const job = builderJobs()[0];
+    if (!job) {
+      return panelShell("Builder", LIFE.builderName || "Builder", "No job yet", "When the district assigns a repair, it shows up here.", "");
+    }
+    return panelShell(
+      "Builder · " + (job.builder || LIFE.builderName || ""),
+      job.schoolName,
+      job.suggested === "approve" ? "Ready for you" : job.title,
+      job.address ? "Where: " + job.address : job.statusLine,
+      "<p>What: " + esc(job.title) + "</p><p>Why: " + esc(job.detail) + "</p>" +
+      builderButtons(job) + photoHtml(job) + evidenceBlock(byId(job.schoolId))
+    );
+  }
   function renderPanel() {
     const el = document.getElementById("panel");
-    const s = state.selected && byId(state.selected);
-    if (!s) { el.hidden = true; return; }
+    if (state.hidePanel) { el.hidden = true; return; }
+    const html = state.mode === "admin" ? adminPanel()
+      : state.mode === "builder" ? builderPanel()
+      : state.mode === "school" ? schoolPanel()
+      : parentPanel();
+    if (!html) { el.hidden = true; return; }
     el.hidden = false;
-    const toneNow = tierOf(s);
-    const sentence = toneNow.tier === "green" ? "Clear on the lines we can see." : alertCopy(s);
-    el.innerHTML =
-      '<button type="button" class="close" id="panel-close">Close</button>' +
-      '<p class="micro">' + esc(s.id || s.code || "") + " · " + esc(s.neighborhood || s.district || "") +
-      (toneNow.data ? ' <span class="badge q" title="Data question, not an emergency">?</span>' : "") + "</p>" +
-      "<h2>" + esc(s.name) + "</h2>" +
-      '<p class="where">' + esc(s.address || s.district || "") + "</p>" +
-      '<p class="lead">' + esc(sentence) + "</p>" +
-      (state.mode === "parent" ? parentActions(s) : schoolActions(s)) +
-      indicatorBlocks(s) +
-      auditBlock();
+    el.innerHTML = html;
   }
-
   function renderRank() {
     const el = document.getElementById("rank");
-    if (state.mode !== "school" || state.region !== "boston") { el.hidden = true; return; }
-    el.hidden = false;
-    const rows = DATA.boston.slice().sort((a, b) => b.score - a.score).slice(0, 12);
-    el.innerHTML = '<p class="micro">Committee</p><h2 style="font-size:22px">Priority</h2>' +
-      rows.map((s) => '<button type="button" class="rank-btn" data-open="' + esc(s.id) + '">' + esc(s.name) +
-        "<small>" + tierOf(s).tier + " · score " + s.score + "</small></button>").join("") +
-      '<div class="block"><h3>Sign-off</h3>' +
-      (state.signed
-        ? "<p>Signed by " + esc(state.signed.name) + ", " + esc(state.signed.role) + ".</p>"
-        : '<form id="sign-form"><input id="sign-name" placeholder="Your name" required style="width:100%;margin:6px 0"><select id="sign-role"><option>Facilities staff</option><option>Committee staff</option></select><div class="actions"><button class="dark" type="submit">Sign the list</button><button type="button" class="light" id="print">Export</button></div></form>') +
-      "</div>";
+    if (el) el.hidden = true;
   }
 
   function paintChrome() {
     document.getElementById("region-boston").setAttribute("aria-pressed", String(state.region === "boston"));
     document.getElementById("region-ma").setAttribute("aria-pressed", String(state.region === "ma"));
-    document.getElementById("mode-parent").setAttribute("aria-pressed", String(state.mode === "parent"));
-    document.getElementById("mode-school").setAttribute("aria-pressed", String(state.mode === "school"));
+    ["parent", "school", "admin", "builder"].forEach((mode) => {
+      const btn = document.getElementById("mode-" + mode);
+      if (btn) btn.setAttribute("aria-pressed", String(state.mode === mode));
+    });
     document.querySelectorAll("[data-filter]").forEach((btn) => {
       btn.setAttribute("aria-pressed", String(state.filters.has(btn.dataset.filter)));
     });
@@ -391,6 +559,7 @@
     if (!s) return;
     const box = document.getElementById("hits");
     if (box) box.remove();
+    state.hidePanel = false;
     state.selected = id;
     MapStyle.flyTo(s.lat, s.lon);
     renderPanel();
@@ -402,6 +571,8 @@
     if (!el) return;
     fetch("/api/learn").then((r) => r.json()).then((data) => {
       const rows = data.proposals || [];
+      LEARN = rows;
+      if (state.mode === "admin") renderPanel();
       if (!rows.length) {
         el.innerHTML = data.bot
           ? "<p>Nothing proposed yet.</p>"
@@ -434,6 +605,9 @@
       MapStyle.fit(state.region);
     } else if (t.dataset.mode) {
       state.mode = t.dataset.mode;
+      state.hidePanel = false;
+      state.banner = "";
+      try { localStorage.setItem("hs-role", state.mode); } catch (e) { /* private mode */ }
       redraw();
     } else if (t.dataset.filter) {
       if (state.filters.has(t.dataset.filter)) state.filters.delete(t.dataset.filter);
@@ -452,8 +626,11 @@
         renderPanel();
       });
     } else if (t.id === "panel-close") {
+      state.hidePanel = true;
       state.selected = null;
       renderPanel();
+    } else if (t.dataset.act) {
+      onPilot(t);
     } else if (t.id === "act-alert") {
       const id = state.selected;
       const email = (document.getElementById("alert-email") || {}).value || "";
@@ -592,7 +769,121 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body || {})
-    }).then((res) => res.ok ? res.json() : res.text().then((t) => Promise.reject(new Error(t || "The server did not answer"))));
+    }).then((res) => res.ok ? res.json() : res.text().then((t) => {
+      let msg = t || "The server did not answer.";
+      try {
+        const parsed = JSON.parse(t);
+        if (typeof parsed.detail === "string") msg = parsed.detail;
+      } catch (e) { /* keep the raw text */ }
+      return Promise.reject(new Error(msg));
+    }));
+  }
+  function refreshLife() {
+    return fetch("/api/lifecycle").then((r) => r.json()).then((data) => {
+      LIFE = data;
+      redraw();
+      loadLearned();
+    });
+  }
+  function readPhoto() {
+    const input = document.getElementById("job-photo");
+    const file = input && input.files && input.files[0];
+    if (!file) return Promise.resolve("");
+    if (file.size > 400000) return Promise.reject(new Error("That photo is too big."));
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("The photo did not load."));
+      reader.readAsDataURL(file);
+    });
+  }
+  function parentAct(act) {
+    const s = byId(state.selected || state.childSchool || LIFE.demoSchoolId);
+    if (!s) return;
+    if (act === "approve-draft") {
+      const draft = parentDraft(s.id);
+      if (draft) approveDraft(s.id, draft.slot);
+      return;
+    }
+    if (act === "alert") {
+      api("/api/bots/alert", { schoolId: s.id, email: "", asthma: state.asthma }).then((d) => {
+        state.alerts.add(s.id);
+        rememberDraft(s.id, "alert", d, "");
+        log("Alert drafted. Approve it to log the send.");
+        renderPanel();
+      }).catch((err) => { state.banner = err.message; renderPanel(); });
+      return;
+    }
+    if (act === "write") {
+      const tone = tierOf(s);
+      state.letterKind = (state.asthma || tone.asthmaSevere || tone.asthmaWatch) ? "plan504" : "records";
+      api("/api/bots/letter", { schoolId: s.id, kind: state.letterKind }).then((d) => {
+        state.letterDraft = d;
+        document.getElementById("letter-title").textContent = state.letterKind === "plan504" ? "504 letter" : "Records letter";
+        document.getElementById("letter-body").innerText = d.body;
+        document.getElementById("letter-note").textContent = "Draft only. Approve to write the audit log. Nothing is emailed.";
+        document.getElementById("letter").showModal();
+      }).catch((err) => { state.banner = err.message; renderPanel(); });
+      return;
+    }
+    api("/api/bots/escalate", { schoolId: s.id }).then((d) => {
+      rememberDraft(s.id, "escalate", d);
+      log("Escalation drafted. Approve to log it.");
+      renderPanel();
+    }).catch((err) => { state.banner = err.message; renderPanel(); });
+  }
+  function onPilot(t) {
+    const act = t.dataset.act;
+    const id = t.dataset.issue;
+    state.banner = "";
+    if (act === "save-child" || act === "save-school") {
+      const schoolId = state.selected || (act === "save-child" ? state.childSchool : state.mySchool) || LIFE.demoSchoolId;
+      if (!schoolId) return;
+      if (act === "save-child") {
+        state.childSchool = schoolId;
+        try { localStorage.setItem("hs-child", schoolId); } catch (e) { /* private mode */ }
+      } else {
+        state.mySchool = schoolId;
+        try { localStorage.setItem("hs-my-school", schoolId); } catch (e) { /* private mode */ }
+      }
+      state.selected = schoolId;
+      redraw();
+      return;
+    }
+    if (act === "alert" || act === "write" || act === "committee" || act === "approve-draft") {
+      parentAct(act);
+      return;
+    }
+    if (act === "learn") {
+      if (!t.dataset.learn) { state.banner = "Nothing is waiting."; renderPanel(); return; }
+      api("/api/learn/" + t.dataset.learn + "/approve", {}).then((res) => {
+        T = res.thresholds;
+        legend();
+        redraw();
+        loadLearned();
+        log("Rule approved. The map was scored again.");
+      }).catch((err) => { state.banner = err.message; renderPanel(); });
+      return;
+    }
+    if (!id) { state.banner = "Nothing is waiting."; renderPanel(); return; }
+    if (act === "approve") {
+      api("/api/lifecycle/" + id + "/approve", {}).then((issue) => {
+        log(issue.statusLine);
+        state.banner = "";
+        return refreshLife();
+      }).catch((err) => { state.banner = err.message; renderPanel(); });
+      return;
+    }
+    const send = (photo) => api("/api/lifecycle/" + id + "/draft", { action: act, photo: photo || "" }).then((issue) => {
+      log(issue.statusLine);
+      state.banner = "";
+      return refreshLife();
+    }).catch((err) => { state.banner = err.message; renderPanel(); });
+    if (act === "done") {
+      readPhoto().then(send).catch((err) => { state.banner = err.message; renderPanel(); });
+      return;
+    }
+    send("");
   }
   function rememberDraft(schoolId, slot, draft, email) {
     state.serverDrafts[schoolId] = state.serverDrafts[schoolId] || {};
@@ -616,10 +907,20 @@
   }
   Promise.all([
     fetch("/api/schools").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("schools.json").then((r) => r.json())),
-    fetch("/api/thresholds").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("thresholds.json").then((r) => r.json()))
+    fetch("/api/thresholds").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("thresholds.json").then((r) => r.json())),
+    fetch("/api/lifecycle").then((r) => r.ok ? r.json() : { issues: [], demoSchoolId: "" }).catch(() => ({ issues: [], demoSchoolId: "" }))
   ]).then((pair) => {
     DATA = pair[0];
     T = pair[1];
+    LIFE = pair[2] || LIFE;
+    if (!state.childSchool && LIFE.demoSchoolId) {
+      state.childSchool = LIFE.demoSchoolId;
+      try { localStorage.setItem("hs-child", state.childSchool); } catch (e) { /* private mode */ }
+    }
+    if (!state.mySchool && LIFE.demoSchoolId) {
+      state.mySchool = LIFE.demoSchoolId;
+      try { localStorage.setItem("hs-my-school", state.mySchool); } catch (e) { /* private mode */ }
+    }
     bootMap();
     loadLearned();
     window.HSAPP = { open: open, state: state, tierOf: tierOf, schools: schools };

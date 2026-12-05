@@ -47,6 +47,7 @@ button { cursor: pointer; }
 .tag { margin: 3px 0 0; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; }
 .switches { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .pills, .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.roles button { padding: 0 10px; }
 .pills button, .chips button, .dark, .light, .textish {
   border-radius: 999px;
   min-height: 34px;
@@ -189,6 +190,14 @@ button { cursor: pointer; }
 }
 .phone .from { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; }
 .note { font-size: 13px; color: var(--muted); }
+.status-line { font-size: 22px; letter-spacing: -0.04em; margin: 8px 0 4px; }
+.pilot-actions { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.pilot-actions button { width: 100%; min-height: 46px; border-radius: 10px; text-transform: none; letter-spacing: 0; font-size: 16px; }
+.evidence { margin-top: 8px; }
+.evidence summary { cursor: pointer; }
+.draft { white-space: pre-wrap; margin: 8px 0; }
+.job-photo { width: 100%; border-radius: 8px; margin: 8px 0; }
+.plain-list { margin: 8px 0; padding-left: 18px; }
 .close {
   float: right;
   border-radius: 999px;
