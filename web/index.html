@@ -3,56 +3,73 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Healthy Schools — Boston and Massachusetts</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2316324f'/%3E%3Crect x='0' y='12' width='16' height='4' fill='%238e3a32'/%3E%3C/svg%3E">
-  <meta name="description" content="Family and School Committee view of school building health. UI draft on public data.">
+  <title>Healthy Schools for Every Child</title>
+  <meta name="description" content="Protect Your Child. A map of school air, heat, water, and asthma.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 12 L8 4 L14 12' fill='none' stroke='%23111' stroke-width='1.4'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <a class="skip" href="#view">Skip to content</a>
+  <a class="skip" href="#map">Skip to the map</a>
   <header class="top">
     <div class="brand">
-      <p class="eyebrow">Public building health</p>
-      <p class="wordmark">Healthy Schools</p>
-      <p class="tagline">Air, heat, and drinking water, with a source on every number.</p>
+      <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 12.5 L8 3.2 L14.5 12.5" fill="none" stroke="#111" stroke-width="1.2"/></svg>
+      <div>
+        <p class="name">Healthy Schools for Every Child</p>
+        <p class="tag">Protect Your Child</p>
+      </div>
     </div>
-    <div class="region" role="group" aria-label="Geography">
-      <button type="button" data-action="region" data-region="boston" id="region-boston">Boston Public Schools</button>
-      <button type="button" data-action="region" data-region="ma" id="region-ma">Massachusetts</button>
-      <span class="later" title="National coverage is a later phase">National: coming later</span>
+    <div class="switches">
+      <div class="pills" role="group" aria-label="Place">
+        <button type="button" id="region-boston" data-region="boston">Boston</button>
+        <button type="button" id="region-ma" data-region="ma">Massachusetts</button>
+      </div>
+      <div class="pills" role="group" aria-label="Who is looking">
+        <button type="button" id="mode-parent" data-mode="parent">Parent</button>
+        <button type="button" id="mode-school" data-mode="school">School</button>
+      </div>
     </div>
   </header>
-  <p class="disclaimer" role="note">
-    Hackathon exercise using public and simulated data. Not Boston Public Schools policy, not an official condition assessment, and not medical advice.
-    A family’s asthma note stays in the browser.
-  </p>
-  <div class="shell">
-    <nav class="rail" aria-label="Screens">
-      <button type="button" data-action="view" data-view="parent" id="nav-parent">Families</button>
-      <button type="button" data-action="view" data-view="committee" id="nav-committee">School Committee</button>
-      <button type="button" data-action="view" data-view="bots" id="nav-bots">Bots and feedback</button>
-      <p class="rail-note">UI draft. The bots on the third screen are drawn from today’s data slice. They are not running on a server yet.</p>
-    </nav>
-    <main id="view" tabindex="-1"></main>
+  <div class="toolbar">
+    <label class="search">
+      <span class="micro">Find a school</span>
+      <input id="q" type="search" placeholder="Type a name" autocomplete="off">
+    </label>
+    <div class="chips" role="group" aria-label="Show schools with">
+      <button type="button" data-filter="air">Air</button>
+      <button type="button" data-filter="heat">Heat</button>
+      <button type="button" data-filter="asthma">Asthma</button>
+      <button type="button" data-filter="water">Water</button>
+      <button type="button" data-filter="data">Data</button>
+    </div>
+    <p id="count" class="micro"></p>
   </div>
-  <dialog id="letter-dialog" aria-labelledby="letter-title">
+  <p class="disclaimer">Public readings, plus a few simulated files labeled as such. Not BPS policy. Not medical advice. A child’s asthma note stays on this device.</p>
+  <div class="stage">
+    <div id="map" role="application" aria-label="School map"></div>
+    <aside id="rank" hidden></aside>
+    <aside id="panel" hidden></aside>
+    <div id="legend"></div>
+  </div>
+  <dialog id="letter">
     <form method="dialog">
       <header class="dialog-head">
-        <h2 id="letter-title">Draft</h2>
-        <button type="submit" class="textish" value="close">Close</button>
+        <h2 id="letter-title">Letter</h2>
+        <button class="textish" value="close">Close</button>
       </header>
       <article id="letter-body"></article>
-      <footer class="dialog-actions">
-        <button type="button" id="letter-copy" class="primary">Copy draft</button>
-        <button type="submit" value="close">Close</button>
-      </footer>
-      <p id="letter-copied" class="fine" role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" class="dark" id="letter-send">Send</button>
+        <button class="light" value="close">Keep editing</button>
+      </div>
+      <p id="letter-note" class="micro"></p>
     </form>
   </dialog>
-  <script src="data.js"></script>
+  <script src="vendor/leaflet.js"></script>
+  <script src="vendor/leaflet.markercluster.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
