@@ -110,6 +110,30 @@ def init_db():
               id INTEGER PRIMARY KEY,
               ts TEXT, audience TEXT, text TEXT, request_id INTEGER, seen INTEGER
             );
+            CREATE TABLE IF NOT EXISTS messages (
+              id INTEGER PRIMARY KEY,
+              request_id TEXT,
+              from_role TEXT,
+              to_role TEXT,
+              to_school_id TEXT,
+              subject TEXT,
+              body TEXT,
+              status TEXT,
+              simulated INTEGER,
+              version INTEGER,
+              created_at TEXT,
+              updated_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS notifications (
+              id INTEGER PRIMARY KEY,
+              role TEXT,
+              scope_id TEXT,
+              message_id INTEGER,
+              title TEXT,
+              preview TEXT,
+              read INTEGER,
+              created_at TEXT
+            );
             """
         )
         ensure_column(conn, "feedback", "rule", "TEXT")
@@ -972,6 +996,7 @@ def startup():
     seed_repair_request()
     seed_care()
     seed_notices()
+    seed_inbox()
     audit("monitor", "startup", f"Catalog loaded from {CATALOG.get('source')}.")
 
 
@@ -1917,6 +1942,7 @@ class CareIn(BaseModel):
 
 class CareSend(BaseModel):
     draft: str | None = ""
+    subject: str | None = ""
 
 
 def clock_now():
@@ -2037,6 +2063,12 @@ def create_care(body: CareIn):
         urgency = 40
     saved = insert_care(role, code, action, title, recipient, draft, "drafting", {"drafting": clock_now()}, urgency)
     audit("human", "care", f"#{saved['id']} {code} {action}")
+    who = "parent" if role == "parent" else "school" if role == "school" else role
+    target = "school" if role == "parent" else "admin"
+    saved["message"] = insert_message(
+        str(saved["id"]), who, target, code,
+        f"{title} — {saved['school_name']}", draft, "draft", 0, 1,
+    )
     return saved
 
 
@@ -2052,6 +2084,7 @@ def send_care(request_id: int, body: CareSend | None = None):
             times = {}
         times["sent"] = clock_now()
         draft = ((body.draft if body else None) or row["draft"] or "").strip()
+        subject = ((body.subject if body else None) or "").strip()
         role_label = "parent" if (row["role"] or "") == "parent" else "school admin"
         school = find_school(row["school_code"])
         school_name = (school or {}).get("name") or row["school_code"]
@@ -2071,9 +2104,11 @@ def send_care(request_id: int, body: CareSend | None = None):
         )
         row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
     saved = public_care(row)
+    mark_message_sent(str(request_id), subject, draft)
     audit("human", "send", f"Sent #{request_id} to {saved['recipient']} ({saved['delivery']}).")
     if mailer.send_mode() != "live":
         schedule_care_reply(request_id)
+    saved["message"] = latest_message(str(request_id))
     return saved
 
 
@@ -2089,6 +2124,122 @@ def reply_line(action):
         "quote": "quote",
     }
     return "Facilities replied to your " + labels.get(action, "request") + " request"
+
+
+def insert_message(request_id, from_role, to_role, to_school_id, subject, body, status="draft", simulated=0, version=1):
+    stamp = iso_now()
+    with db() as conn:
+        cur = conn.execute(
+            """INSERT INTO messages
+               (request_id, from_role, to_role, to_school_id, subject, body, status, simulated, version, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (str(request_id or ""), from_role, to_role, to_school_id or "", subject or "", body or "", status, int(simulated), version, stamp, stamp),
+        )
+        row = conn.execute("SELECT * FROM messages WHERE id=?", (cur.lastrowid,)).fetchone()
+    return public_message(row)
+
+
+def public_message(row):
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "request_id": row["request_id"] or "",
+        "from_role": row["from_role"] or "",
+        "to_role": row["to_role"] or "",
+        "to_school_id": row["to_school_id"] or "",
+        "subject": row["subject"] or "",
+        "body": row["body"] or "",
+        "status": row["status"] or "draft",
+        "simulated": bool(row["simulated"]),
+        "version": row["version"] or 1,
+        "created_at": row["created_at"] or "",
+        "updated_at": row["updated_at"] or "",
+    }
+
+
+def latest_message(request_id):
+    with db() as conn:
+        row = conn.execute(
+            "SELECT * FROM messages WHERE request_id=? ORDER BY version DESC, id DESC LIMIT 1",
+            (str(request_id),),
+        ).fetchone()
+    return public_message(row)
+
+
+def mark_message_sent(request_id, subject, body):
+    current = latest_message(request_id)
+    if not current:
+        return None
+    if current["status"] != "draft":
+        return current
+    stamp = iso_now()
+    with db() as conn:
+        conn.execute(
+            "UPDATE messages SET status='sent', subject=?, body=?, updated_at=? WHERE id=?",
+            (subject or current["subject"], body or current["body"], stamp, current["id"]),
+        )
+        row = conn.execute("SELECT * FROM messages WHERE id=?", (current["id"],)).fetchone()
+    return public_message(row)
+
+
+def add_notification(role, scope_id, message_id, title, preview):
+    with db() as conn:
+        conn.execute(
+            """INSERT INTO notifications (role, scope_id, message_id, title, preview, read, created_at)
+               VALUES (?,?,?,?,?,0,?)""",
+            (role, scope_id or "", message_id, title, (preview or "")[:140], iso_now()),
+        )
+
+
+def notify_roles_for_reply(sent_row, reply):
+    school_id = sent_row["to_school_id"] or "BPS-107"
+    school = find_school(school_id)
+    school_name = (school or {}).get("name") or "Hernandez, Rafael K-8"
+    add_notification(sent_row["from_role"], school_id, reply["id"], f"{school_name} replied to your request", reply["body"])
+    add_notification("admin", school_id, sent_row["id"], "Inbox: " + (sent_row["subject"] or "A request"), sent_row["body"])
+    if sent_row["from_role"] == "parent":
+        add_notification("school", school_id, sent_row["id"], "A parent request came in", sent_row["body"])
+
+
+def seed_inbox():
+    with db() as conn:
+        conn.execute("DELETE FROM notifications")
+        conn.execute("DELETE FROM messages")
+    hern = "BPS-107"
+    burke = "BPS-106"
+    seeds = [
+        ("seed-air", "school", "parent", hern, "Reply: air check at Hernandez K-8",
+         "We checked the classrooms you asked about. The hot rooms are on the facilities list. This is not medical advice.",
+         "replied", 1, "parent", hern, "The school replied to an air-check request"),
+        ("seed-records", "school", "parent", hern, "Records request received",
+         "Boston Public Schools received the records request for Hernandez K-8 and will send what is public.",
+         "sent", 1, "parent", hern, "A records request was received"),
+        ("seed-parent-in", "parent", "school", hern, "A parent asked about classroom heat",
+         "A parent at Hernandez K-8 asked for a cooling repair. Kindred AI Bot drafted the note.",
+         "sent", 1, "school", hern, "A parent request came in"),
+        ("seed-district", "admin", "school", hern, "District acknowledged the repair ask",
+         "The district received the repair request for Hernandez K-8 and put it in the queue.",
+         "sent", 1, "school", hern, "The district acknowledged the repair ask"),
+        ("seed-admin-parent", "parent", "admin", hern, "Parent request for Hernandez K-8",
+         "A parent sent an air-check request for Hernandez K-8.",
+         "sent", 1, "admin", hern, "Inbox from a parent"),
+        ("seed-admin-school", "school", "admin", hern, "School repair ask for Hernandez K-8",
+         "Hernandez K-8 asked the district for a ventilation fix.",
+         "sent", 1, "admin", hern, "Inbox from a school admin"),
+        ("seed-admin-quote", "builder", "admin", burke, "Quote from a builder for Burke High",
+         "A builder sent a quote for ventilation at Burke High.",
+         "sent", 1, "admin", burke, "Inbox: a builder quote"),
+        ("seed-job", "school", "builder", hern, "New job request at Hernandez K-8",
+         "Cooling repair at Hernandez K-8 is ready for a quote. Drafted by Kindred AI Bot.",
+         "sent", 1, "builder", hern, "A new job request"),
+        ("seed-recheck", "admin", "builder", burke, "Quote accepted, re-check requested",
+         "The quote for Burke High was accepted. Please request a re-check when the work is done.",
+         "replied", 1, "builder", burke, "A quote was accepted and a re-check was requested"),
+    ]
+    for request_id, from_role, to_role, school_id, subject, body, status, simulated, note_role, scope, title in seeds:
+        message = insert_message(request_id, from_role, to_role, school_id, subject, body, status, simulated, 1)
+        add_notification(note_role, scope, message["id"], title, body)
 
 
 def add_notice(text, request_id=None):
@@ -2136,6 +2287,16 @@ def reply_care(request_id):
     school = find_school(changed["school_code"])
     school_name = (school or {}).get("name") or changed["school_code"]
     add_notice(f"{school_name} replied to your request", request_id)
+    sent = latest_message(str(request_id))
+    if sent:
+        reply = insert_message(
+            str(request_id), sent["to_role"] or "school", sent["from_role"] or "parent",
+            sent["to_school_id"] or changed["school_code"],
+            "Re: " + (sent["subject"] or "your request"),
+            f"Thank you. We received the {(changed['title'] or 'request').lower()} and will follow up shortly.\n\nsimulated reply (demo)",
+            "replied", 1, (sent["version"] or 1),
+        )
+        notify_roles_for_reply(sent, reply)
     return public_care(changed)
 
 
@@ -2210,6 +2371,144 @@ def list_notices():
     with db() as conn:
         rows = conn.execute("SELECT * FROM notices ORDER BY id DESC LIMIT 20").fetchall()
     return {"notices": [{"id": r["id"], "ts": r["ts"], "text": r["text"], "request_id": r["request_id"], "seen": bool(r["seen"])} for r in rows]}
+
+
+class MessageIn(BaseModel):
+    from_role: str | None = "parent"
+    to_role: str | None = "school"
+    to_school_id: str | None = ""
+    subject: str | None = ""
+    body: str | None = ""
+    request_id: str | None = ""
+
+
+class MessageEdit(BaseModel):
+    subject: str | None = None
+    body: str | None = None
+
+
+def load_message(message_id):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "No message")
+    return row
+
+
+@app.get("/api/inbox")
+def get_inbox(role: str = "parent", schools: str = ""):
+    wanted = [part.strip() for part in (schools or "").split(",") if part.strip()]
+    if role in ("parent", "school") and not wanted:
+        wanted = ["BPS-107"]
+    if role == "builder" and not wanted:
+        wanted = ["BPS-107", "BPS-106"]
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM notifications WHERE role=? ORDER BY id DESC",
+            (role,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        if role != "admin" and wanted and row["scope_id"] and row["scope_id"] not in wanted:
+            continue
+        items.append({
+            "id": row["id"],
+            "role": row["role"],
+            "scope_id": row["scope_id"] or "",
+            "message_id": row["message_id"],
+            "title": row["title"] or "",
+            "preview": row["preview"] or "",
+            "read": bool(row["read"]),
+            "created_at": row["created_at"] or "",
+        })
+    return {"notifications": items[:12]}
+
+
+@app.get("/api/messages/{message_id}")
+def get_message(message_id: int):
+    return public_message(load_message(message_id))
+
+
+@app.post("/api/messages")
+def create_message(body: MessageIn):
+    return insert_message(
+        body.request_id or "", body.from_role or "parent", body.to_role or "school",
+        body.to_school_id or "BPS-107", body.subject or "", body.body or "", "draft", 0, 1,
+    )
+
+
+@app.post("/api/messages/{message_id}")
+def edit_message(message_id: int, body: MessageEdit):
+    row = load_message(message_id)
+    if row["status"] != "draft":
+        raise HTTPException(409, "Sent messages are read-only. Use Edit & resend.")
+    subject = row["subject"] if body.subject is None else body.subject
+    text = row["body"] if body.body is None else body.body
+    stamp = iso_now()
+    with db() as conn:
+        conn.execute(
+            "UPDATE messages SET subject=?, body=?, updated_at=? WHERE id=?",
+            (subject, text, stamp, message_id),
+        )
+    return public_message(load_message(message_id))
+
+
+@app.post("/api/messages/{message_id}/send")
+def send_message(message_id: int, body: MessageEdit | None = None):
+    row = load_message(message_id)
+    if row["status"] != "draft":
+        raise HTTPException(409, "That version was already sent.")
+    subject = row["subject"] if not body or body.subject is None else body.subject
+    text = row["body"] if not body or body.body is None else body.body
+    stamp = iso_now()
+    with db() as conn:
+        conn.execute(
+            "UPDATE messages SET status='sent', subject=?, body=?, updated_at=? WHERE id=?",
+            (subject or "", text or "", stamp, message_id),
+        )
+    saved = public_message(load_message(message_id))
+    if mailer.send_mode() != "live":
+        def later():
+            time.sleep(10)
+            try:
+                simulate_message_reply(message_id)
+            except Exception as exc:
+                log.warning("message reply failed: %s", exc)
+        threading.Thread(target=later, daemon=True).start()
+    return saved
+
+
+def simulate_message_reply(message_id):
+    sent = public_message(load_message(message_id))
+    if not sent or sent["status"] == "draft":
+        return None
+    reply = insert_message(
+        sent["request_id"], sent["to_role"] or "school", sent["from_role"] or "parent",
+        sent["to_school_id"] or "BPS-107", "Re: " + (sent["subject"] or "your request"),
+        "Thank you. We received this and will follow up shortly.\n\nsimulated reply (demo)",
+        "replied", 1, (sent["version"] or 1),
+    )
+    notify_roles_for_reply(sent, reply)
+    return reply
+
+
+@app.post("/api/messages/{message_id}/resend")
+def resend_message(message_id: int):
+    row = load_message(message_id)
+    return insert_message(
+        row["request_id"], row["from_role"], row["to_role"], row["to_school_id"],
+        row["subject"] or "", row["body"] or "", "draft", 0, (row["version"] or 1) + 1,
+    )
+
+
+@app.post("/api/notifications/{notice_id}/read")
+def read_notification(notice_id: int):
+    with db() as conn:
+        conn.execute("UPDATE notifications SET read=1 WHERE id=?", (notice_id,))
+        row = conn.execute("SELECT * FROM notifications WHERE id=?", (notice_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "No notification")
+    return {"id": row["id"], "read": True, "message_id": row["message_id"]}
 
 
 @app.post("/api/inbound/email")

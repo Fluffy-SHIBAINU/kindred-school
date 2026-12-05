@@ -699,22 +699,33 @@
     if (!flow || flow.card !== card || flow.school !== school.id) return roleActions(school, card);
     if (flow.phase === "writing") return '<p class="shimmer">Kindred AI Bot is writing your letter…</p>';
     if (flow.phase === "sent") {
+      const message = flow.message || {};
       return '<div class="sent-mark" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24" fill="none" stroke="#1c7a45" stroke-width="3"/><path class="draw" d="M14 27 l8 8 l16-16" fill="none" stroke="#1c7a45" stroke-width="3" stroke-linecap="round"/></svg></div>' +
         "<p>Sent by Kindred AI School on your behalf · we'll notify you when they reply</p>" +
-        (flow.request ? mailNote(flow.request) + statusPill(flow.request.status) + progressHtml(flow.request) + threadHtml(flow.request) : "");
+        '<p class="note">Drafted by Kindred AI Bot</p>' +
+        "<p><strong>" + esc(message.subject || flow.subject || "") + "</strong></p>" +
+        '<p class="draft">' + esc(message.body || flow.draft || "") + "</p>" +
+        (flow.request ? mailNote(flow.request) + statusPill(flow.request.status) + progressHtml(flow.request) + threadHtml(flow.request) : "") +
+        pilotButtons([{ act: "flow-resend", label: "Edit & resend" }]);
     }
     const sendLabel = state.mode === "parent" ? "Send" : "Approve & send";
-    return '<label class="note">Letter<textarea id="flow-draft">' + esc(flow.draft || "") + "</textarea></label>" +
+    return '<p class="note">Drafted by Kindred AI Bot</p>' +
+      '<label class="note">Subject<input id="flow-subject" value="' + esc(flow.subject || "") + '"></label>' +
+      '<label class="note">Letter<textarea id="flow-draft">' + esc(flow.draft || "") + "</textarea></label>" +
       pilotButtons([
-        { act: "flow-edit", label: "Edit" },
+        { act: "flow-save", label: "Save" },
         { act: "flow-send", label: sendLabel, suggest: true }
       ]);
   }
   function schoolWorkCard(s) {
     return '<article class="verdict watch"><p class="verdict-line">What you can do</p><p>Kindred AI Bot drafts the note. You approve it.</p>' + flowSlot(s, "school") + "</article>";
   }
+  function inboxUrl() {
+    const ids = scopeIds() || [];
+    return "/api/inbox?role=" + encodeURIComponent(state.mode) + "&schools=" + encodeURIComponent(ids.join(","));
+  }
   function paintBell() {
-    const count = NOTICES.filter((item) => !item.seen).length;
+    const count = NOTICES.filter((item) => !item.read).length;
     const badge = document.getElementById("bell-count");
     const bell = document.getElementById("bell");
     if (!badge || !bell) return;
@@ -726,7 +737,7 @@
     const menu = document.getElementById("bell-menu");
     if (!menu || menu.hidden) return;
     menu.innerHTML = NOTICES.length
-      ? NOTICES.slice(0, 8).map((item) => "<p>" + esc(item.text) + "<small>" + esc(item.ts || "") + "</small></p>").join("")
+      ? NOTICES.slice(0, 8).map((item) => '<button type="button" class="bell-row" data-note="' + esc(item.id) + '" data-message="' + esc(item.message_id) + '"><strong>' + esc(item.title) + "</strong><small>" + esc(item.created_at || "") + "</small><span>" + esc(item.preview || "") + "</span></button>").join("")
       : "<p>No updates yet.</p>";
   }
   function refreshCare() {
@@ -734,14 +745,55 @@
     (CARE || []).forEach((item) => { before[item.id] = item.status; });
     return Promise.all([
       fetch("/api/care").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] })),
-      fetch("/api/notices").then((r) => r.ok ? r.json() : { notices: [] }).catch(() => ({ notices: [] }))
+      fetch(inboxUrl()).then((r) => r.ok ? r.json() : { notifications: [] }).catch(() => ({ notifications: [] }))
     ]).then((pair) => {
       CARE = pair[0].requests || [];
-      NOTICES = pair[1].notices || [];
+      NOTICES = pair[1].notifications || [];
       paintBell();
       renderBellMenu();
       const changed = CARE.some((item) => before[item.id] && before[item.id] !== item.status);
       if (changed) renderPanel();
+    }).catch(() => {});
+  }
+  function messageSteps(status) {
+    const order = ["draft", "sent", "replied"];
+    const labels = ["Drafting", "Sent", "Replied"];
+    const at = Math.max(0, order.indexOf(status));
+    return '<div class="steps">' + labels.map((label, i) =>
+      '<div class="step' + (i <= at ? " on" : "") + (i === at ? " cur" : "") + '"><i></i><span>' + label + "</span></div>"
+    ).join("") + "</div>";
+  }
+  function renderDrawer() {
+    const drawer = document.getElementById("drawer");
+    if (!drawer) return;
+    const message = state.drawer && state.drawer.message;
+    if (!message) { drawer.hidden = true; return; }
+    drawer.hidden = false;
+    const reply = state.drawer.reply;
+    const replyBox = reply
+      ? '<p class="note">Drafted by Kindred AI Bot</p><label class="note">Subject<input id="reply-subject" value="' + esc(reply.subject || "") + '"></label><label class="note">Letter<textarea id="reply-body">' + esc(reply.body || "") + "</textarea></label>" +
+        pilotButtons([{ act: "reply-save", label: "Save" }, { act: "reply-send", label: "Approve & send", suggest: true }])
+      : pilotButtons([{ act: "reply-start", label: "Reply" }]);
+    const sim = state.mode === "admin" && message.simulated ? '<span class="sim-tag">Simulated</span>' : "";
+    drawer.innerHTML = '<button type="button" class="close" id="drawer-close">Close</button>' +
+      "<p class=\"micro\">" + esc(message.from_role) + " to " + esc(message.to_role) + "</p>" +
+      "<h2>" + esc(message.subject || "Message") + "</h2>" + sim +
+      messageSteps(message.status) +
+      "<p class=\"note\">" + esc(message.updated_at || message.created_at || "") + "</p>" +
+      '<p class="draft">' + esc(message.body || "") + "</p>" +
+      '<p><button type="button" class="textish" data-open="' + esc(message.to_school_id || "") + '">View request</button></p>' +
+      replyBox;
+  }
+  function openNotice(noteId, messageId) {
+    const note = NOTICES.find((item) => String(item.id) === String(noteId));
+    if (note) note.read = true;
+    paintBell();
+    api("/api/notifications/" + noteId + "/read", {}).catch(() => {});
+    fetch("/api/messages/" + messageId).then((r) => r.json()).then((message) => {
+      state.drawer = { message: message, reply: null };
+      renderDrawer();
+      const menu = document.getElementById("bell-menu");
+      if (menu) menu.hidden = true;
     }).catch(() => {});
   }
   function upsertCare(row) {
@@ -759,7 +811,9 @@
       setTimeout(() => {
         if (!state.flow || state.flow.kind !== row.action || state.flow.school !== school.id) return;
         state.flow.phase = "draft";
-        state.flow.draft = row.draft;
+        state.flow.draft = (row.message && row.message.body) || row.draft;
+        state.flow.subject = (row.message && row.message.subject) || row.title;
+        state.flow.message = row.message || null;
         state.flow.recipient = row.recipient;
         state.flow.request = row;
         upsertCare(row);
@@ -775,9 +829,15 @@
     const flow = state.flow;
     if (!flow || !flow.request) return;
     const box = document.getElementById("flow-draft");
+    const subjectBox = document.getElementById("flow-subject");
     const draft = box ? box.value : flow.draft;
-    api("/api/care/" + flow.request.id + "/send", { draft: draft }).then((row) => {
+    const subject = subjectBox ? subjectBox.value : flow.subject;
+    api("/api/care/" + flow.request.id + "/send", { draft: draft, subject: subject }).then((row) => {
       flow.phase = "sent";
+      flow.draft = draft;
+      flow.subject = subject;
+      flow.message = row.message || flow.message;
+      if (flow.message) { flow.message.body = draft; flow.message.subject = subject; flow.message.status = "sent"; }
       flow.recipient = row.recipient;
       flow.request = row;
       upsertCare(row);
@@ -1046,7 +1106,10 @@
     const jobs = builderJobs();
     const assigned = jobs.filter((job) => job.builder);
     const open = jobs.filter((job) => !job.builder);
-    const lists = '<div class="block"><h3>Assigned</h3>' + (assigned.map((job) => jobCard(job, false)).join("") || "<p>No assigned job yet.</p>") + "</div>" +
+    const quote = !state.quoteDraft ? "" : state.quoteDraft.status === "sent"
+      ? '<article class="verdict"><p class="note">Drafted by Kindred AI Bot</p><p><strong>' + esc(state.quoteDraft.subject || "") + '</strong></p><p class="draft">' + esc(state.quoteDraft.body || "") + "</p>" + pilotButtons([{ act: "quote-resend", label: "Edit & resend" }]) + "</article>"
+      : '<article class="verdict"><p class="note">Drafted by Kindred AI Bot</p><label class="note">Subject<input id="quote-subject" value="' + esc(state.quoteDraft.subject || "") + '"></label><label class="note">Quote<textarea id="quote-body">' + esc(state.quoteDraft.body || "") + "</textarea></label>" + pilotButtons([{ act: "quote-save", label: "Save" }, { act: "quote-send", label: "Approve & send", suggest: true }]) + "</article>";
+    const lists = quote + '<div class="block"><h3>Assigned</h3>' + (assigned.map((job) => jobCard(job, false)).join("") || "<p>No assigned job yet.</p>") + "</div>" +
       '<div class="block"><h3>Open jobs</h3>' + (open.map((job) => jobCard(job, true)).join("") || "<p>No open job yet.</p>") + "</div>";
     const picked = state.selected ? byId(state.selected) : null;
     if (picked) {
@@ -1305,13 +1368,16 @@
       const open = menu.hidden;
       menu.hidden = !open;
       t.setAttribute("aria-expanded", String(open));
-      if (open) {
-        renderBellMenu();
-        api("/api/notices/seen", {}).then((data) => {
-          NOTICES = data.notices || NOTICES;
-          paintBell();
-        }).catch(() => {});
-      }
+      if (open) renderBellMenu();
+      return;
+    }
+    if (t.dataset.note) {
+      openNotice(t.dataset.note, t.dataset.message);
+      return;
+    }
+    if (t.id === "drawer-close") {
+      state.drawer = null;
+      renderDrawer();
       return;
     }
     if (t.id === "role-chip") {
@@ -1659,10 +1725,92 @@
       redraw();
       return;
     }
+    if (act === "quote" && id) {
+      const job = (LIFE.issues || []).find((item) => String(item.id) === String(id));
+      api("/api/messages", {
+        from_role: "builder",
+        to_role: "admin",
+        to_school_id: job ? job.schoolId : "BPS-107",
+        subject: "Quote — " + (job ? job.title : "job"),
+        body: "Drafted by Kindred AI Bot.\n\nQuote for " + (job ? job.title : "this job") + ".\n",
+        request_id: "job-" + id
+      }).then((message) => { state.quoteDraft = message; renderPanel(); }).catch((err) => { state.banner = err.message; renderPanel(); });
+      return;
+    }
+    if (act === "quote-save" || act === "quote-send" || act === "quote-resend") {
+      const draft = state.quoteDraft;
+      if (!draft) return;
+      if (act === "quote-resend") {
+        api("/api/messages/" + draft.id + "/resend", {}).then((message) => { state.quoteDraft = message; renderPanel(); });
+        return;
+      }
+      const subject = (document.getElementById("quote-subject") || {}).value || draft.subject;
+      const body = (document.getElementById("quote-body") || {}).value || draft.body;
+      const path = act === "quote-send" ? "/api/messages/" + draft.id + "/send" : "/api/messages/" + draft.id;
+      api(path, { subject: subject, body: body }).then((message) => { state.quoteDraft = message; renderPanel(); refreshCare(); });
+      return;
+    }
     if (act === "flow-start") { startFlow(t); return; }
     if (act === "flow-edit") {
       const box = document.getElementById("flow-draft");
       if (box) box.focus();
+      return;
+    }
+    if (act === "flow-save") {
+      const flow = state.flow;
+      if (!flow || !flow.message) return;
+      const subject = (document.getElementById("flow-subject") || {}).value || flow.subject;
+      const body = (document.getElementById("flow-draft") || {}).value || flow.draft;
+      api("/api/messages/" + flow.message.id, { subject: subject, body: body }).then((message) => {
+        flow.message = message;
+        flow.subject = message.subject;
+        flow.draft = message.body;
+        state.banner = "Saved.";
+        renderPanel();
+      }).catch((err) => { state.banner = err.message; renderPanel(); });
+      return;
+    }
+    if (act === "flow-resend") {
+      const flow = state.flow;
+      if (!flow || !flow.message) return;
+      api("/api/messages/" + flow.message.id + "/resend", {}).then((message) => {
+        flow.phase = "draft";
+        flow.message = message;
+        flow.subject = message.subject;
+        flow.draft = message.body;
+        renderPanel();
+      }).catch((err) => { state.banner = err.message; renderPanel(); });
+      return;
+    }
+    if (act === "reply-start") {
+      const message = state.drawer && state.drawer.message;
+      if (!message) return;
+      api("/api/messages", {
+        from_role: state.mode,
+        to_role: message.from_role,
+        to_school_id: message.to_school_id,
+        subject: "Re: " + (message.subject || "request"),
+        body: "Drafted by Kindred AI Bot.\n\n",
+        request_id: message.request_id
+      }).then((draft) => {
+        state.drawer.reply = draft;
+        renderDrawer();
+      }).catch(() => {});
+      return;
+    }
+    if (act === "reply-save" || act === "reply-send") {
+      const reply = state.drawer && state.drawer.reply;
+      if (!reply) return;
+      const subject = (document.getElementById("reply-subject") || {}).value || reply.subject;
+      const body = (document.getElementById("reply-body") || {}).value || reply.body;
+      const path = act === "reply-send" ? "/api/messages/" + reply.id + "/send" : "/api/messages/" + reply.id;
+      api(path, { subject: subject, body: body }).then((message) => {
+        state.drawer.reply = null;
+        state.drawer.message = message.status === "sent" ? message : state.drawer.message;
+        if (message.status !== "sent") state.drawer.reply = message;
+        renderDrawer();
+        refreshCare();
+      }).catch(() => {});
       return;
     }
     if (act === "flow-send") { sendFlow(); return; }
@@ -1744,17 +1892,13 @@
     fetch("/api/thresholds").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("thresholds.json").then((r) => r.json())),
     fetch("/api/lifecycle").then((r) => r.ok ? r.json() : { issues: [], demoSchoolId: "" }).catch(() => ({ issues: [], demoSchoolId: "" })),
     fetch("/api/repair-requests").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] })),
-    fetch("/api/care").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] })),
-    fetch("/api/notices").then((r) => r.ok ? r.json() : { notices: [] }).catch(() => ({ notices: [] }))
+    fetch("/api/care").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] }))
   ]).then((pair) => {
     DATA = pair[0];
     T = pair[1];
     LIFE = pair[2] || LIFE;
     REPAIRS = (pair[3] && pair[3].requests) || [];
     CARE = (pair[4] && pair[4].requests) || [];
-    NOTICES = (pair[5] && pair[5].notices) || [];
-    paintBell();
-    setInterval(refreshCare, 4000);
     const asked = new URLSearchParams(location.search).get("role");
     if (asked === "parent" || asked === "school" || asked === "builder" || asked === "admin") {
       state.mode = asked;
@@ -1763,6 +1907,8 @@
     }
     bootMap();
     loadLearned();
+    refreshCare();
+    setInterval(refreshCare, 4000);
     if (!hadSavedRole) openWho();
     else if ((state.mode === "parent" || state.mode === "school") && !(scopeIds() || []).length) openSchools();
     else fitScope();
