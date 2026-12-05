@@ -309,7 +309,7 @@
   function draftBox(draft, approveId) {
     if (!draft) return "";
     const sent = draft.status === "sent";
-    return '<div class="phone" id="phone"><p class="from">Drafted by Kindred AI School</p><p>' + esc(draft.body) + "</p>" +
+    return '<div class="phone" id="phone"><p class="from">Drafted by Kindred AI Bot</p><p>' + esc(draft.body) + "</p>" +
       (sent ? '<p class="note">Approved. Written to the audit log. Nothing was emailed.</p>' : '<button type="button" class="dark" id="' + approveId + '">Approve</button>') +
       fb(draft.kind + ":" + draft.id) + "</div>";
   }
@@ -323,7 +323,7 @@
         ? "Under 5 families. The public list hides a count that small. Status: submitted."
         : "No family has added a voice yet.";
     return '<div class="block"><h3>What you can do</h3>' +
-      '<p class="note">Kindred AI School drafts these from the school evidence. Nothing is marked sent until you approve.</p>' +
+      '<p class="note">Kindred AI Bot drafts these from the school evidence. Nothing is marked sent until you approve.</p>' +
       '<label class="check"><input type="checkbox" id="asthma-toggle" ' + (state.asthma ? "checked" : "") + '><span>My child has asthma. Saved only on this device.</span></label>' +
       '<label class="stack">Email for the alert log<input id="alert-email" type="email" placeholder="you@school.test" value="' + esc((pack.alert && pack.alert.email) || "") + '"></label>' +
       '<div class="actions">' +
@@ -342,7 +342,7 @@
     const w = state.work[s.id] || {};
     const step = w.step || "";
     return '<div class="block"><h3>For the school</h3>' +
-      '<p class="note">Kindred AI School writes the request. A person approves it before it goes to facilities.</p>' +
+      '<p class="note">Kindred AI Bot writes the request. A person approves it before it goes to facilities.</p>' +
       '<div class="actions">' +
       (step ? "" : '<button type="button" class="dark" id="act-draft">Send repair request to facilities</button>') +
       (step === "drafted" ? '<button type="button" class="dark" id="act-approve">Approve draft</button>' : "") +
@@ -639,7 +639,10 @@
         (builder.source_url ? '<p><a href="' + esc(builder.source_url) + '" target="_blank" rel="noopener">Source</a></p>' : "") +
         letterHtml + sent + actions + "</article>";
     }).join("");
-    const credit = "Researched by " + String(req.researched_by || "SpaceXAI Grok Bot · Kindred router").replace(/(^|[^A-Za-z])Grok Bot/g, "$1SpaceXAI Grok Bot");
+    const rawCredit = String(req.researched_by || "");
+    const credit = !rawCredit || /Bot\s*·[^)]*Kindred router/i.test(rawCredit)
+      ? "Kindred AI Bot researched these builders"
+      : "Researched by " + rawCredit;
     return '<p><strong>' + esc(title) + '</strong></p><p class="note">' + esc(credit) + "</p>" + cards;
   }
   function routerBlock(s, suggestType) {
@@ -728,7 +731,7 @@
     return pilotButtons([
       { act: "budget", issue: issue && issue.id, label: "Approve priority and budget", suggest: suggest === "budget" },
       { act: "assign", issue: issue && issue.id, label: "Assign a builder", suggest: suggest === "assign" },
-      { act: "learn", learn: waiting && waiting.id, label: "Approve what Kindred AI School learned", suggest: suggest !== "budget" && suggest !== "assign" && !!waiting }
+      { act: "learn", learn: waiting && waiting.id, label: "Approve what Kindred AI Bots learned", suggest: suggest !== "budget" && suggest !== "assign" && !!waiting }
     ]);
   }
   function learnedBlock() {
@@ -743,7 +746,7 @@
           : '<p class="note">' + esc(p.status) + "</p>")
       ).join("")
       : "<p>Nothing proposed yet.</p>";
-    return '<div class="block"><h3>Kindred AI School bots</h3>' + body + "</div>";
+    return '<div class="block"><h3>Kindred AI Bots</h3>' + body + "</div>";
   }
   function adminPanel() {
     const top = (DATA.boston || []).slice().sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 10);
@@ -965,7 +968,7 @@
         state.letterDraft = d;
         document.getElementById("letter-title").textContent = state.letterKind === "plan504" ? "504 letter" : "Records letter";
         document.getElementById("letter-body").innerText = d.body;
-        document.getElementById("letter-note").textContent = "Drafted by Kindred AI School. Approve to write the audit log. Nothing is emailed.";
+        document.getElementById("letter-note").textContent = "Drafted by Kindred AI Bot. Approve to write the audit log. Nothing is emailed.";
         document.getElementById("letter").showModal();
       }).catch((err) => { log(err.message); renderPanel(); });
     } else if (t.id === "act-voice") {

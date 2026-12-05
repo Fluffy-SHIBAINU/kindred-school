@@ -717,7 +717,7 @@ def present_proposal(row):
     summary = row["summary"] or ""
     detail = ""
     if source == "bot":
-        summary = f"Proposed by SpaceXAI Grok Bot {bot_name}".strip()
+        summary = f"Proposed by Kindred AI Bot {bot_name}".strip()
         detail = describe_change(change or {})
     return {
         "id": row["id"],
@@ -1026,7 +1026,7 @@ def bot_propose(body: BotProposalIn, authorization: str | None = Header(default=
     change = normalize_change(body.change)
     before = json.loads(json.dumps(THRESH))
     after = apply_change(json.loads(json.dumps(before)), change)
-    summary = f"Proposed by SpaceXAI Grok Bot {name}"
+    summary = f"Proposed by Kindred AI Bot {name}"
     path = "wording.headsUp" if "wording" in change else change["path"]
     detail = describe_change(change)
     with db() as conn:
