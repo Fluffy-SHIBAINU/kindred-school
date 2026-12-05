@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -1612,11 +1612,27 @@ def get_audit():
     return {"audit": [dict(r) for r in rows]}
 
 
+LANDING = ROOT / "landing"
+
+
 @app.get("/")
-def index():
-    return FileResponse(WEB / "index.html")
+def landing_page():
+    return FileResponse(LANDING / "index.html")
 
 
+@app.get("/map")
+def map_redirect():
+    return RedirectResponse("/map/")
+
+
+@app.get("/app")
+def app_redirect():
+    return RedirectResponse("/app/")
+
+
+app.mount("/assets", StaticFiles(directory=LANDING / "assets"), name="landing-assets")
+app.mount("/map", StaticFiles(directory=WEB, html=True), name="map")
+app.mount("/app", StaticFiles(directory=WEB, html=True), name="app")
 app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
 
 

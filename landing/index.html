@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Healthy Schools for Every Child · Protect Your Child</title>
+  <meta name="description" content="See the air, heat, water, and asthma picture at your child's school. A Grok bot drafts every step to get it fixed. A person approves it.">
+  <meta name="theme-color" content="#fff4dc">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 4 4 14v14h24V14z' fill='%2334b36b'/%3E%3Cpath d='M16 4v-3l6 1.5-6 1.5' fill='%23ff6b4a'/%3E%3C/svg%3E">
+  <link rel="preload" as="image" href="assets/img/hero-boston.webp" media="(min-width: 700px)">
+  <link rel="preload" as="image" href="assets/img/hero-boston-sm.webp" media="(max-width: 699px)">
+  <link rel="stylesheet" href="assets/fonts/fonts.css">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <!-- Reusable flat-vector icons -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-school" viewBox="0 0 64 64">
+        <path d="M33 6v12" stroke="#3b3a4a" stroke-width="2.4" stroke-linecap="round"/>
+        <path class="flag" d="M33 6.5 46 10l-13 4z" fill="#ff6b4a"/>
+        <path d="M32 17 6 33h52z" fill="currentColor"/>
+        <path d="M32 17 6 33h52z" fill="#000" opacity=".14"/>
+        <rect x="10" y="32" width="44" height="26" rx="2" fill="currentColor"/>
+        <rect x="27" y="42" width="10" height="16" rx="5" fill="#fff8ea"/>
+        <rect x="15" y="38" width="8" height="8" rx="1.5" fill="#fff8ea"/>
+        <rect x="41" y="38" width="8" height="8" rx="1.5" fill="#fff8ea"/>
+        <rect x="10" y="54" width="44" height="4" fill="#000" opacity=".12"/>
+      </symbol>
+      <symbol id="i-heat" viewBox="0 0 64 64">
+        <rect x="24" y="6" width="16" height="38" rx="8" fill="#fff8ea"/>
+        <circle cx="32" cy="46" r="13" fill="#ff5a3c"/>
+        <rect x="28.5" y="16" width="7" height="28" rx="3.5" fill="#ff5a3c"/>
+        <circle cx="28" cy="43" r="3.5" fill="#fff" opacity=".55"/>
+        <path d="M46 14h8M46 22h6M46 30h8" stroke="#ffb020" stroke-width="3" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="i-air" viewBox="0 0 64 64">
+        <path d="M8 24h30a8 8 0 1 0-8-8" fill="none" stroke="#3aa7e8" stroke-width="5" stroke-linecap="round"/>
+        <path d="M8 36h40a8 8 0 1 1-8 8" fill="none" stroke="#7fd0ff" stroke-width="5" stroke-linecap="round"/>
+        <circle cx="52" cy="22" r="3" fill="#ffb020"/>
+      </symbol>
+      <symbol id="i-inhaler" viewBox="0 0 64 64">
+        <rect x="22" y="6" width="18" height="30" rx="5" fill="#6c63ff"/>
+        <rect x="22" y="6" width="7" height="30" rx="3" fill="#fff" opacity=".25"/>
+        <path d="M18 34h26v10a6 6 0 0 1-6 6H24a6 6 0 0 1-6-6z" fill="#ff8a65"/>
+        <path d="M44 38h10v8H44z" fill="#ffb59f"/>
+        <circle cx="58" cy="42" r="2.2" fill="#9ad7ff"/><circle cx="60" cy="35" r="1.6" fill="#9ad7ff"/>
+      </symbol>
+      <symbol id="i-water" viewBox="0 0 64 64">
+        <path d="M32 6C24 18 14 28 14 40a18 18 0 0 0 36 0C50 28 40 18 32 6z" fill="#2fa8ef"/>
+        <path d="M24 40a8 8 0 0 0 8 8" stroke="#fff" stroke-width="3.5" stroke-linecap="round" fill="none" opacity=".7"/>
+      </symbol>
+      <symbol id="i-bot" viewBox="0 0 64 64">
+        <rect x="10" y="16" width="44" height="36" rx="12" fill="#1f2333"/>
+        <circle cx="25" cy="34" r="4.5" fill="#7ff0c0"/><circle cx="39" cy="34" r="4.5" fill="#7ff0c0"/>
+        <path d="M32 16V8" stroke="#1f2333" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="7" r="3.5" fill="#ffb020"/>
+      </symbol>
+      <symbol id="i-person" viewBox="0 0 64 64">
+        <circle cx="32" cy="20" r="11" fill="#ffb48a"/>
+        <path d="M12 58c0-12 9-20 20-20s20 8 20 20z" fill="#ff6b4a"/>
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5 10 17l9-10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="m15.5 15.5 5 5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+      <symbol id="i-builder" viewBox="0 0 64 64">
+        <circle cx="32" cy="26" r="11" fill="#ffb48a"/>
+        <path d="M18 24a14 14 0 0 1 28 0z" fill="#ffc531"/><rect x="16" y="22" width="32" height="4" rx="2" fill="#f0a800"/>
+        <path d="M12 60c0-12 9-20 20-20s20 8 20 20z" fill="#1fa39a"/>
+      </symbol>
+      <symbol id="i-district" viewBox="0 0 64 64">
+        <path d="M32 6 6 20h52z" fill="#6c63ff"/>
+        <rect x="10" y="22" width="44" height="4" fill="#6c63ff"/>
+        <path d="M14 28h6v22h-6zM29 28h6v22h-6zM44 28h6v22h-6z" fill="#8f88ff"/>
+        <rect x="8" y="50" width="48" height="6" rx="1" fill="#6c63ff"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <a class="skip" href="#film">Skip to how it works</a>
+
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="Healthy Schools for Every Child">
+      <svg class="brand-ico" aria-hidden="true"><use href="#i-school"/></svg>
+      <span>Healthy Schools<span class="brand-sub"> for Every Child</span></span>
+    </a>
+    <nav class="topnav">
+      <a href="#roles">Families</a>
+      <a href="#roles">Schools &amp; district</a>
+      <a class="btn btn-small" href="/map">Open the map</a>
+    </nav>
+  </header>
+
+  <!-- Chapter rail -->
+  <nav class="rail" aria-label="Story chapters">
+    <ol>
+      <li><button data-ch="0" aria-label="Chapter 0: Boston"><span>Boston</span></button></li>
+      <li><button data-ch="1" aria-label="Chapter 1: One school"><span>One school</span></button></li>
+      <li><button data-ch="2" aria-label="Chapter 2: Parent"><span>Parent</span></button></li>
+      <li><button data-ch="3" aria-label="Chapter 3: School"><span>School</span></button></li>
+      <li><button data-ch="4" aria-label="Chapter 4: District"><span>District</span></button></li>
+      <li><button data-ch="5" aria-label="Chapter 5: Builder"><span>Builder</span></button></li>
+      <li><button data-ch="6" aria-label="Chapter 6: Fixed"><span>Fixed</span></button></li>
+    </ol>
+  </nav>
+
+  <main id="top">
+    <!-- 0 · HERO -->
+    <section class="hero" data-chapter="0" aria-labelledby="hero-title">
+      <div class="hero-art" aria-hidden="true">
+        <picture>
+          <source media="(max-width: 699px)" srcset="assets/img/hero-boston-sm.webp">
+          <img class="hero-img" src="assets/img/hero-boston.webp" alt="" width="1280" height="720" fetchpriority="high">
+        </picture>
+        <div class="shimmer"></div>
+        <div class="clouds">
+          <span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span>
+        </div>
+        <svg class="birds" viewBox="0 0 200 60">
+          <path class="bird b1" d="M10 30q8-8 14 0q6-8 14 0"/>
+          <path class="bird b2" d="M60 18q6-6 11 0q5-6 11 0"/>
+          <path class="bird b3" d="M96 36q5-5 9 0q4-5 9 0"/>
+        </svg>
+        <div class="paper"></div>
+      </div>
+      <div class="hero-copy">
+        <p class="eyebrow hand">Boston, a sunny school morning</p>
+        <h1 id="hero-title">Healthy Schools<br>for Every Child</h1>
+        <p class="tagline hand">Protect Your Child.</p>
+        <p class="lede">See the air, heat, water and asthma picture at your child’s school. Then get it fixed, one kind step at a time.</p>
+        <a class="findbar" href="/map">
+          <svg aria-hidden="true"><use href="#i-search"/></svg>
+          <span>Find your child’s school</span>
+          <span class="findbar-go">Open the map</span>
+        </a>
+        <a class="watch" href="#film"><span class="play" aria-hidden="true"></span> Watch how it works</a>
+      </div>
+      <div class="scrollcue hand" aria-hidden="true">scroll to play ↓</div>
+    </section>
+
+    <!-- 1–6 · SCROLL FILM -->
+    <section class="film" id="film" aria-label="How a school gets fixed, in six scenes">
+      <div class="stage">
+
+        <!-- Scene 1: one school blooms out of the painting -->
+        <article class="scene s1" data-chapter="1">
+          <div class="bg bg-city" aria-hidden="true"><img src="assets/img/hero-boston.webp" alt="" loading="lazy" width="1280" height="720"></div>
+          <div class="bg bg-school bloom" aria-hidden="true"><img src="assets/img/school-exterior.webp" alt="" loading="lazy" width="1280" height="720"></div>
+          <div class="pin-school" aria-hidden="true">
+            <svg class="school-ico status-red"><use href="#i-school"/></svg>
+            <span class="pulse"></span>
+            <span class="warn-ico"><svg><use href="#i-heat"/></svg></span>
+          </div>
+          <div class="caption">
+            <p class="kicker hand">1 · One school</p>
+            <h2>One school, up close.</h2>
+            <p>Out of the whole city, one building needs a look. Some classrooms got too hot today.</p>
+          </div>
+        </article>
+
+        <!-- Scene 2: Parent gets a plain verdict -->
+        <article class="scene s2" data-chapter="2">
+          <div class="bg" aria-hidden="true"><img src="assets/img/parent-home.webp" alt="" loading="lazy" width="1280" height="720"></div>
+          <div class="caption">
+            <p class="kicker hand">2 · Parent</p>
+            <h2>A plain answer, not a dashboard.</h2>
+            <p>One big verdict. One number, in words. Then a few buttons that hand the work to the bot.</p>
+            <ul class="verdict-scale" aria-label="The three verdicts">
+              <li class="v-green"><svg><use href="#i-school"/></svg>Air is good today</li>
+              <li class="v-amber"><svg><use href="#i-school"/></svg>Keep an eye on it</li>
+              <li class="v-red is-on"><svg><use href="#i-school"/></svg>Needs action</li>
+            </ul>
+          </div>
+          <div class="phone card-in">
+            <div class="phone-top"><svg class="school-ico status-red"><use href="#i-school"/></svg><span>Your child’s school</span></div>
+            <p class="verdict red">Too hot in class today: <b>needs action</b></p>
+            <p class="context">Some rooms hit 88°F. Above 78°F is too hot to learn well.</p>
+            <div class="actions">
+              <button type="button" class="act">Alert me if it gets worse</button>
+              <button type="button" class="act act-main">Ask the school to fix it</button>
+              <button type="button" class="act">Take it to the School Committee</button>
+            </div>
+            <div class="draft">
+              <svg class="bot"><use href="#i-bot"/></svg>
+              <p><b>Grok drafted a note</b> to the principal. <span class="typing">Hi Principal Lee, rooms 204 and 206 ran hot this afternoon…</span></p>
+            </div>
+            <p class="example">Example screen</p>
+          </div>
+        </article>
+
+        <!-- Scene 3: School admin sends repair request -->
+        <article class="scene s3" data-chapter="3">
+          <div class="bg" aria-hidden="true"><img src="assets/img/classroom.webp" alt="" loading="lazy" width="1280" height="720"></div>
+          <div class="caption">
+            <p class="kicker hand">3 · School</p>
+            <h2>The school asks for a repair.</h2>
+            <p>The principal reads the draft, adds a line, and sends it. Nothing goes out until a person says so.</p>
+          </div>
+          <div class="ticket card-in">
+            <div class="ticket-head"><svg class="bot"><use href="#i-bot"/></svg><span>Repair request · drafted by Grok</span></div>
+            <p class="ticket-title">Cooling in rooms 204 &amp; 206</p>
+            <ul class="ticket-lines">
+              <li><svg class="mini"><use href="#i-heat"/></svg> Hot rooms, twice this week</li>
+              <li><svg class="mini"><use href="#i-inhaler"/></svg> Several kids with asthma in these rooms</li>
+            </ul>
+            <div class="approve-row">
+              <span class="who"><svg><use href="#i-person"/></svg> Principal</span>
+              <button type="button" class="approve"><span class="lbl">Approve &amp; send</span><span class="done"><svg><use href="#i-check"/></svg> Sent to district</span></button>
+            </div>
+          </div>
+        </article>
+
+        <!-- Scene 4: District approves and assigns -->
+        <article class="scene s4" data-chapter="4">
+          <div class="bg bg-soft" aria-hidden="true"><img src="assets/img/hero-boston.webp" alt="" loading="lazy" width="1280" height="720"></div>
+          <div class="caption">
+            <p class="kicker hand">4 · District</p>
+            <h2>The district says yes.</h2>
+            <p>Every school in one calm view. The one that needs help gets a crew.</p>
+          </div>
+          <div class="district card-in">
+            <div class="ticket-head"><svg class="bot"><use href="#i-district"/></svg><span>District facilities</span></div>
+            <div class="school-row" aria-hidden="true">
+              <svg class="school-ico status-green"><use href="#i-school"/></svg>
+              <svg class="school-ico status-green"><use href="#i-school"/></svg>
+              <svg class="school-ico status-amber"><use href="#i-school"/></svg>
+              <svg class="school-ico status-red focus"><use href="#i-school"/></svg>
+              <svg class="school-ico status-green"><use href="#i-school"/></svg>
+              <svg class="school-ico status-green"><use href="#i-school"/></svg>
+            </div>
+            <p class="assign"><svg class="mini"><use href="#i-builder"/></svg> Assign: <b>Facilities crew, Team B</b> · this week</p>
+            <div class="approve-row">
+              <span class="who"><svg><use href="#i-person"/></svg> District lead</span>
+              <button type="button" class="approve"><span class="lbl">Approve &amp; assign</span><span class="done"><svg><use href="#i-check"/></svg> Crew assigned</span></button>
+            </div>
+          </div>
+        </article>
+
+        <!-- Scene 5: Builder fixes it with a photo -->
+        <article class="scene s5" data-chapter="5">
+          <div class="bg" aria-hidden="true"><img src="assets/img/builder-fix.webp" alt="" loading="lazy" width="1280" height="720"></div>
+          <div class="caption">
+            <p class="kicker hand">5 · Builder</p>
+            <h2>A builder fixes it.</h2>
+            <p>New parts, a quick photo, and a note: done. Grok writes it up. The builder signs off.</p>
+          </div>
+          <figure class="polaroid card-in">
+            <img src="assets/img/photo-fix.webp" alt="Illustrated photo of the repaired classroom vent and green air sensor" loading="lazy" width="600" height="600">
+            <figcaption class="hand">Rooms 204 &amp; 206 · vent fixed ✓</figcaption>
+          </figure>
+        </article>
+
+        <!-- Scene 6: Sensor re-checks, color washes, parent hears -->
+        <article class="scene s6" data-chapter="6">
+          <div class="bg bg-gray" aria-hidden="true"><img src="assets/img/school-exterior.webp" alt="" loading="lazy" width="1280" height="720"></div>
+          <div class="bg bg-color wash" aria-hidden="true"><img src="assets/img/school-exterior.webp" alt="" loading="lazy" width="1280" height="720"></div>
+          <div class="pin-school pin6" aria-hidden="true">
+            <svg class="school-ico status-red p-red"><use href="#i-school"/></svg>
+            <svg class="school-ico status-green p-green"><use href="#i-school"/></svg>
+          </div>
+          <div class="sensor" aria-hidden="true"><span class="sensor-dot"></span><span>Sensor re-check</span></div>
+          <div class="caption">
+            <p class="kicker hand">6 · Fixed</p>
+            <h2>The school turns green.</h2>
+            <p>The sensor checks again. The color comes back. And the parent hears it first.</p>
+          </div>
+          <div class="phone phone-green card-in">
+            <div class="phone-top"><svg class="school-ico status-green"><use href="#i-school"/></svg><span>Your child’s school</span></div>
+            <p class="verdict green">It’s fixed. <b>Air is good today.</b></p>
+            <p class="context">Rooms 204 and 206 are back under 78°F.</p>
+            <div class="actions"><button type="button" class="act act-main">Thank the crew</button></div>
+            <p class="example">Example screen</p>
+          </div>
+        </article>
+
+      </div>
+    </section>
+
+    <!-- BEAT -->
+    <section class="beat">
+      <div class="beat-flow" aria-hidden="true">
+        <span class="node"><svg><use href="#i-bot"/></svg></span>
+        <span class="dash"></span>
+        <span class="node"><svg><use href="#i-person"/></svg></span>
+        <span class="dash"></span>
+        <span class="node node-ok"><svg><use href="#i-check"/></svg></span>
+      </div>
+      <h2 class="beat-line">A Grok bot drafts every step.<br><span class="hand">A person approves it.</span></h2>
+      <p class="beat-sub">Alerts, letters, repair requests, committee notes. The bot writes the first draft from the school’s own evidence. Nothing is marked sent until someone clicks Approve.</p>
+    </section>
+
+    <!-- ROLES -->
+    <section class="roles" id="roles" aria-labelledby="roles-title">
+      <h2 id="roles-title">Four people, one loop.</h2>
+      <div class="role-split">
+        <div class="role-col fam">
+          <p class="col-label hand">For families</p>
+          <div class="role">
+            <svg class="role-ico"><use href="#i-person"/></svg>
+            <div><h3>Parent</h3><p>Get a plain verdict on your child’s school, and one tap to ask for a fix.</p></div>
+          </div>
+          <a class="btn" href="/map">Find your child’s school</a>
+        </div>
+        <div class="role-col dist">
+          <p class="col-label hand">For schools &amp; district</p>
+          <div class="role">
+            <svg class="role-ico school-ico status-amber"><use href="#i-school"/></svg>
+            <div><h3>School Admin</h3><p>Turn a parent’s worry into a clear repair request in a minute.</p></div>
+          </div>
+          <div class="role">
+            <svg class="role-ico"><use href="#i-district"/></svg>
+            <div><h3>District</h3><p>See every building at once, approve the work, and assign a crew.</p></div>
+          </div>
+          <div class="role">
+            <svg class="role-ico"><use href="#i-builder"/></svg>
+            <div><h3>Builder</h3><p>Get the job, fix it, add a photo. The sensor confirms it.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PROOF (real numbers from the project's own data files) -->
+    <section class="proof" aria-label="What the map covers">
+      <div class="stat"><b>141</b><span>Boston school buildings on the map</span></div>
+      <div class="stat"><b>1,348</b><span>Massachusetts schools beside them</span></div>
+      <div class="stat"><b>10.5%</b><span>state average for student asthma</span></div>
+      <div class="stat"><b>78°F</b><span>where a classroom starts to run too hot</span></div>
+      <p class="proof-src">From the project’s data: TerraBase classroom readings, the MA DPH school-nurse asthma file, DESE enrollment, and the app’s own heat line.</p>
+    </section>
+
+    <!-- FINAL CTA -->
+    <section class="final">
+      <svg class="final-ico school-ico status-green" aria-hidden="true"><use href="#i-school"/></svg>
+      <h2>Act before a kid gets sick,<br><span class="hand">not after.</span></h2>
+      <a class="findbar findbar-center" href="/map">
+        <svg aria-hidden="true"><use href="#i-search"/></svg>
+        <span>Find your child’s school</span>
+        <span class="findbar-go">Open the map</span>
+      </a>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p><b>Healthy Schools for Every Child</b> · a Kindred AI hackathon project.</p>
+    <p>Built on public data plus a few simulated files that are clearly labeled. Not Boston Public Schools policy. Not medical advice. Screens in the story are examples. Illustrations are AI-generated.</p>
+  </footer>
+
+  <script src="assets/vendor/gsap.min.js" defer></script>
+  <script src="assets/vendor/ScrollTrigger.min.js" defer></script>
+  <script src="assets/vendor/lenis.min.js" defer></script>
+  <script src="assets/main.js" defer></script>
+</body>
+</html>
