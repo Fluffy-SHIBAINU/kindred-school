@@ -241,7 +241,7 @@ window.MapStyle = (function () {
     const state = MARKER_STATE[tier] || "unknown";
     el.className = "kz ks-marker ks-marker--" + state + (selected ? " ks-marker--selected" : "") + (dim ? " kz-dim" : "");
     el.style.setProperty("--delay", markerDelay(id));
-    const safe = String(name || "School").replace(/[&<>"']/g, "");
+    const safe = String(name || "School").replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g, "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     el.title = safe;
     el.setAttribute("aria-label", dim ? safe + ", not one of your schools" : safe);
     if (dim) el.disabled = true;

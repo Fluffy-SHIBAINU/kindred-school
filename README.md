@@ -100,6 +100,14 @@ On Render, set `DATABASE_URL` on the **kindred-school** web service to the **int
 
 `GET /api/health` reports `database` as `postgres` or `sqlite`, and `webhook` counts for pending, delivered, failed, and skipped.
 
+After QA, delete rows whose text starts with `QA` (care, repair, feedback, notifications, audit, and pending proposals that cite that feedback). This does not run on startup.
+
+```bash
+python scripts/cleanup_qa.py
+```
+
+Or, while the server is up, `POST /api/admin/cleanup` with `{"role":"admin"}`. A missing role is treated as a parent and is refused.
+
 ## Data
 
 | What | Where it comes from | In this app |

@@ -547,6 +547,43 @@ def find_school(sid):
     return None
 
 
+RTL_CHARS = re.compile(r"[\u202a-\u202e\u2066-\u2069\u200e\u200f]")
+
+
+def escape_html(value):
+    text = "" if value is None else str(value)
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&#39;")
+    )
+
+
+def clean_text(value, limit, label="This note"):
+    text = RTL_CHARS.sub("", "" if value is None else str(value)).strip()
+    if len(text) > limit:
+        raise HTTPException(400, f"{label} is too long. Keep it under {limit:,} characters.")
+    return text
+
+
+def require_school(code):
+    if not CATALOG.get("boston") and not CATALOG.get("massachusetts"):
+        load_catalog()
+    cleaned = clean_text(code, 40, "The school code")
+    if not cleaned:
+        raise HTTPException(400, "Choose a school.")
+    school = find_school(cleaned)
+    if not school:
+        raise HTTPException(400, "That school isn't on the map.")
+    return school["id"]
+
+
+def starts_qa(value):
+    return (value or "").lstrip().startswith("QA")
+
+
 def building_label(school, canonical):
     name = school.get("name") or school.get("id") or ""
     for piece in ("Leased 1", "Leased 2", "Lower School", "Upper School", "In Construction", "9-10", "11-12"):
@@ -1261,7 +1298,7 @@ def approve(draft_id: int):
         if row["status"] != "draft":
             return {"id": draft_id, "status": row["status"], "body": row["body"]}
         conn.execute("UPDATE drafts SET status='sent' WHERE id=?", (draft_id,))
-    audit("human", "approve", f"Approved {row['kind']} #{draft_id} for {row['school_id']}. Simulated send only.")
+    audit("human", "approve", f"Approved {row['kind']} #{draft_id} for {row['school_id']}. Nothing was emailed.")
     return {"id": draft_id, "status": "sent", "body": row["body"]}
 
 
@@ -1269,20 +1306,24 @@ def approve(draft_id: int):
 def add_feedback(body: FeedbackIn):
     if body.verdict not in VERDICTS:
         raise HTTPException(400, "Unknown verdict")
-    school = find_school(body.schoolId)
-    rule = rule_label(school, body.target)
-    note = (body.comment or "").strip() or None
+    school_id = require_school(body.schoolId)
+    school = find_school(school_id)
+    target = clean_text(body.target, 80, "The check")
+    if not target:
+        raise HTTPException(400, "Choose which check this is about.")
+    rule = rule_label(school, target)
+    note = clean_text(body.comment or "", 2000, "The comment") or None
     ts = iso_now()
     with db() as conn:
         cur = conn.execute(
             "INSERT INTO feedback (ts, school_id, target, verdict, comment, rule) VALUES (?,?,?,?,?,?)",
-            (ts, body.schoolId, body.target, body.verdict, note or "", rule),
+            (ts, school_id, target, body.verdict, note or "", rule),
         )
         fid = cur.lastrowid
-    payload = feedback_event(fid, ts, body.schoolId, school, rule, body.verdict, note, recent_counts())
+    payload = feedback_event(fid, ts, school_id, school, rule, body.verdict, note, recent_counts())
     with db() as conn:
         conn.execute("UPDATE feedback SET payload=? WHERE id=?", (json.dumps(payload), fid))
-    audit("feedback", body.verdict, f"{body.schoolId} {body.target}")
+    audit("feedback", body.verdict, f"{school_id} {target}")
     post_bot_webhook(payload)
     proposal = maybe_propose()
     return {"ok": True, "id": fid, "proposal": proposal}
@@ -1295,15 +1336,18 @@ def maybe_propose():
         pending = conn.execute("SELECT id FROM proposals WHERE status='pending'").fetchone()
         if pending:
             return {"id": pending["id"], "status": "pending"}
-        rows = conn.execute("SELECT target, verdict FROM feedback").fetchall()
+        rows = conn.execute("SELECT id, target, verdict, comment FROM feedback").fetchall()
     wrong = {}
     edits = 0
+    used_ids = []
     for row in rows:
         key = (row["target"] or "").split(":")[-1]
         if row["verdict"] == "Wrong":
             wrong[key] = wrong.get(key, 0) + 1
+            used_ids.append(row["id"])
         elif row["verdict"] == "Needs edit":
             edits += 1
+            used_ids.append(row["id"])
     before = json.loads(json.dumps(THRESH))
     after = json.loads(json.dumps(THRESH))
     if wrong.get("heat", 0) >= 2:
@@ -1332,7 +1376,7 @@ def maybe_propose():
             """INSERT INTO proposals
                (ts, summary, path, before, after, status, reason, source, bot_name, rule, change, evidence)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (now(), summary, path, json.dumps(before), json.dumps(after), "pending", reason, "rule", "", path, json.dumps(change), "[]"),
+            (now(), summary, path, json.dumps(before), json.dumps(after), "pending", reason, "rule", "", path, json.dumps(change), json.dumps(used_ids)),
         )
         pid = cur.lastrowid
     audit("learning", "propose", summary)
@@ -2063,14 +2107,12 @@ def mark_lifecycle_requested(school_code):
 
 @app.post("/api/repair-requests")
 def create_repair_request(body: RepairIn):
-    code = " ".join((body.school_code or "").split())
-    issue = " ".join((body.issue or "").split())
-    if not code:
-        raise HTTPException(400, "school_code is required")
+    code = require_school(body.school_code)
+    issue = clean_text(body.issue, 2000, "The issue")
     if not issue:
-        raise HTTPException(400, "issue is required")
-    evidence_text = (body.evidence or "").strip()
-    request_type = (body.request_type or "").strip() or "general"
+        raise HTTPException(400, "Describe the problem in a sentence.")
+    evidence_text = clean_text(body.evidence or "", 4000, "The evidence")
+    request_type = clean_text(body.request_type or "", 40, "The request type") or "general"
     if request_type != "general" and request_type not in REQUEST_TRADES:
         raise HTTPException(400, "Unknown request_type")
     trade = (body.trade or "").strip() or REQUEST_TRADES.get(request_type, "General")
@@ -2276,12 +2318,10 @@ def list_care():
 
 @app.post("/api/care")
 def create_care(body: CareIn):
-    action = (body.action or "").strip()
+    action = clean_text(body.action, 40, "The request")
     if action not in CARE_ACTIONS:
-        raise HTTPException(400, "Unknown action")
-    code = " ".join((body.school_code or "").split())
-    if not code:
-        raise HTTPException(400, "school_code is required")
+        raise HTTPException(400, "Choose one of the requests on the card.")
+    code = require_school(body.school_code)
     role = (body.role or "parent").strip()
     if role not in ("parent", "school", "builder", "admin"):
         role = "parent"
@@ -2315,8 +2355,8 @@ def send_care(request_id: int, body: CareSend | None = None):
         except json.JSONDecodeError:
             times = {}
         times["sent"] = clock_now()
-        draft = ((body.draft if body else None) or row["draft"] or "").strip()
-        subject = ((body.subject if body else None) or "").strip()
+        draft = clean_text((body.draft if body else None) or row["draft"] or "", 4000, "The letter")
+        subject = clean_text((body.subject if body else None) or "", 200, "The subject")
         cur = conn.execute(
             """UPDATE care_requests
                SET status='sent', draft=?, step_times=?
@@ -2657,8 +2697,13 @@ def get_message(message_id: int):
 @app.post("/api/messages")
 def create_message(body: MessageIn):
     return insert_message(
-        body.request_id or "", body.from_role or "parent", body.to_role or "school",
-        body.to_school_id or "BPS-107", body.subject or "", body.body or "", "draft", 0, 1,
+        clean_text(body.request_id or "", 40, "The request"),
+        clean_text(body.from_role or "parent", 20, "The sender"),
+        clean_text(body.to_role or "school", 20, "The recipient"),
+        require_school(body.to_school_id or "BPS-107"),
+        clean_text(body.subject or "", 200, "The subject"),
+        clean_text(body.body or "", 4000, "The letter"),
+        "draft", 0, 1,
     )
 
 
@@ -2883,7 +2928,7 @@ def assign_care(request_id: int, body: RoleIn | None = None):
     row = load_care(request_id)
     if row["status"] not in ("assigned", "in_progress", "done"):
         transition_care(request_id, "assigned", role, f"Assign builder on #{request_id}")
-    builder = ((body.builder if body else "") or BUILDER_NAME).strip()
+    builder = clean_text((body.builder if body else "") or BUILDER_NAME, 120, "The builder")
     with db() as conn:
         conn.execute(
             "UPDATE care_requests SET approved=1, builder=? WHERE id=?",
@@ -2929,17 +2974,20 @@ def quote_care(request_id: int, body: RoleIn):
     row = load_care(request_id)
     if not (row["builder"] or "").strip() or row["status"] not in ("assigned", "in_progress"):
         raise HTTPException(409, "Assign a builder before writing a quote.")
-    if not ((body.amount or "").strip() or (body.date or "").strip() or (body.note or "").strip()):
+    amount = clean_text(body.amount or "", 40, "The amount")
+    date = clean_text(body.date or "", 40, "The date")
+    note = clean_text(body.note or "", 2000, "The note")
+    if not (amount or date or note):
         raise HTTPException(409, "Add an amount, a date, or a note.")
     with db() as conn:
         conn.execute(
             """UPDATE care_requests
                SET quote_amount=?, quote_date=?, quote_note=?, quote_status='pending'
                WHERE id=?""",
-            (body.amount or "", body.date or "", body.note or "", request_id),
+            (amount, date, note, request_id),
         )
-    audit(role, "quote", f"Quote on #{request_id} for {body.amount or 'an amount'}")
-    add_notification("admin", row["school_code"], None, "A builder sent a quote", body.note or row["title"] or "")
+    audit(role, "quote", f"Quote on #{request_id} for {amount or 'an amount'}")
+    add_notification("admin", row["school_code"], None, "A builder sent a quote", note or row["title"] or "")
     return public_care(load_care(request_id))
 
 
@@ -3012,6 +3060,77 @@ def done_care(request_id: int, body: RoleIn | None = None):
     return saved
 
 
+def qa_cleanup():
+    """Delete rows whose text starts with QA. Called by an admin, never on startup."""
+    removed = {"care": 0, "repair": 0, "feedback": 0, "notifications": 0, "audit": 0, "proposals": 0}
+    with db() as conn:
+        feedback_rows = conn.execute("SELECT id, school_id, target, comment FROM feedback").fetchall()
+        feedback_ids = [
+            row["id"] for row in feedback_rows
+            if starts_qa(row["comment"]) or starts_qa(row["school_id"]) or starts_qa(row["target"])
+        ]
+        for row_id in feedback_ids:
+            conn.execute("DELETE FROM feedback WHERE id=?", (row_id,))
+        removed["feedback"] = len(feedback_ids)
+        care_rows = conn.execute("SELECT id, title, draft, note, school_code FROM care_requests").fetchall()
+        care_ids = [
+            row["id"] for row in care_rows
+            if any(starts_qa(row[key]) for key in ("title", "draft", "note", "school_code"))
+        ]
+        for row_id in care_ids:
+            conn.execute("DELETE FROM care_requests WHERE id=?", (row_id,))
+        removed["care"] = len(care_ids)
+        repair_rows = conn.execute("SELECT id, issue, evidence, school_code FROM repair_requests").fetchall()
+        repair_ids = [
+            row["id"] for row in repair_rows
+            if any(starts_qa(row[key]) for key in ("issue", "evidence", "school_code"))
+        ]
+        for row_id in repair_ids:
+            conn.execute("DELETE FROM repair_requests WHERE id=?", (row_id,))
+        removed["repair"] = len(repair_ids)
+        note_rows = conn.execute("SELECT id, title, preview FROM notifications").fetchall()
+        note_ids = [row["id"] for row in note_rows if starts_qa(row["title"]) or starts_qa(row["preview"])]
+        for row_id in note_ids:
+            conn.execute("DELETE FROM notifications WHERE id=?", (row_id,))
+        removed["notifications"] = len(note_ids)
+        audit_rows = conn.execute("SELECT id, detail FROM audit").fetchall()
+        audit_ids = [row["id"] for row in audit_rows if starts_qa(row["detail"])]
+        for row_id in audit_ids:
+            conn.execute("DELETE FROM audit WHERE id=?", (row_id,))
+        removed["audit"] = len(audit_ids)
+        proposals = conn.execute("SELECT id, summary, reason, evidence, change, path, status FROM proposals").fetchall()
+        proposal_ids = []
+        for row in proposals:
+            if (row["status"] or "") != "pending":
+                continue
+            text_hit = any(starts_qa(row[key]) for key in ("summary", "reason", "evidence", "change", "path"))
+            cited = False
+            try:
+                cited_ids = json.loads(row["evidence"] or "[]")
+            except json.JSONDecodeError:
+                cited_ids = []
+            if isinstance(cited_ids, list):
+                cited = any(item in feedback_ids for item in cited_ids)
+            if text_hit or cited:
+                proposal_ids.append(row["id"])
+        for row_id in proposal_ids:
+            conn.execute("DELETE FROM proposals WHERE id=?", (row_id,))
+        removed["proposals"] = len(proposal_ids)
+    return removed
+
+
+class CleanupIn(BaseModel):
+    role: str | None = ""
+
+
+@app.post("/api/admin/cleanup")
+def admin_cleanup(body: CleanupIn | None = None):
+    role = care_role(body.role if body else "")
+    if role != "admin":
+        raise HTTPException(403, "Only a district admin can clean up test records.")
+    return qa_cleanup()
+
+
 @app.get("/api/admin/inbox")
 def admin_inbox():
     with db() as conn:
@@ -3057,8 +3176,13 @@ def bot_repair_builders(request_id: int, body: BuildersIn, authorization: str | 
         raise HTTPException(400, "Send at most 3 builders")
     cleaned = []
     for item in body.builders:
-        if not item.name.strip():
+        item.name = clean_text(item.name, 160, "The builder name")
+        if not item.name:
             raise HTTPException(400, "Each builder needs a name")
+        item.why = clean_text(item.why or "", 2000, "The builder note")
+        if item.letter and item.letter.body:
+            item.letter.body = clean_text(item.letter.body, 4000, "The letter")
+            item.letter.subject = clean_text(item.letter.subject or "", 200, "The subject")
         cleaned.append(clean_builder(item))
     packed = json.dumps(cleaned, sort_keys=True)
     with db() as conn:
@@ -3097,7 +3221,7 @@ class VerifyIn(BaseModel):
 def bot_repair_letter(request_id: int, body: LetterIn, authorization: str | None = Header(default=None)):
     require_bot(authorization)
     row = load_repair(request_id)
-    note = (body.body or "").strip()
+    note = clean_text(body.body or "", 4000, "The letter")
     if (row["evidence"] or "").strip() == note and note:
         return public_repair(row)
     with db() as conn:
@@ -3113,7 +3237,7 @@ def bot_repair_letter(request_id: int, body: LetterIn, authorization: str | None
 def bot_repair_verify(request_id: int, body: VerifyIn, authorization: str | None = Header(default=None)):
     require_bot(authorization)
     row = load_repair(request_id)
-    note = (body.note or "").strip()
+    note = clean_text(body.note or "", 2000, "The note")
     marker = "Verified." if body.ok else "Needs another look."
     if marker in (row["evidence"] or "") and note in (row["evidence"] or ""):
         return public_repair(row)

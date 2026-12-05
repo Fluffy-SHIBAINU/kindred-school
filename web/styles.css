@@ -583,6 +583,13 @@ dialog::backdrop { background: rgba(17,17,17,0.4); }
 .check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 15px; }
 .check input { margin-top: 4px; accent-color: #111; }
 
+label.note input, label.note textarea, .where { max-width: 100%; }
+.where, #panel h2, .car-name, .draft, .bell-row span { overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .top, .toolbar { padding-left: 12px; padding-right: 12px; }
+  .role-chip { max-width: 100%; }
+  #who h2, #panel h2 { font-size: 26px; }
+}
 @media (max-width: 800px) {
   .name { font-size: 18px; }
   .toolbar { flex-direction: column; align-items: stretch; }
