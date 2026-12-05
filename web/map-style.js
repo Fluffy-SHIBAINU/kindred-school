@@ -186,15 +186,31 @@ window.MapStyle = (function () {
     });
   }
 
-  function pin(tier, kinds) {
+  function schoolSvg(tier, px) {
+    const fill = { green: "#3DDC97", yellow: "#E0B325", severe: "#E07A6A", unsure: "#C5C5BE" }[tier] || "#3DDC97";
+    const size = px || 30;
+    return '<svg class="kz-house" width="' + size + '" height="' + size + '" viewBox="0 0 32 32" aria-hidden="true">' +
+      '<path d="M4 15 L16 4 L28 15 V28 H4 Z" fill="' + fill + '" stroke="#fff" stroke-width="2"/>' +
+      '<path d="M16 4 V1.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/>' +
+      '<path d="M16 2.2 h7 v4 h-7 z" fill="' + fill + '" stroke="#fff" stroke-width="1.5"/>' +
+      '<rect x="13.2" y="18" width="5.6" height="10" rx="0.6" fill="#fff"/>' +
+      "</svg>";
+  }
+
+  function pin(tier, kinds, name, zoom) {
     const el = document.createElement("button");
     el.type = "button";
     el.className = "kz kz-" + tier;
-    if (tier === "severe") {
-      el.innerHTML = '<span class="kz-stack">' + kinds.map((k) => '<span class="kz-ico">' + (ICONS[k] || "") + "</span>").join("") + "</span>";
-    } else {
-      el.innerHTML = '<span class="kz-disc"></span>';
-    }
+    const safe = String(name || "School").replace(/[&<>"']/g, "");
+    el.title = safe;
+    el.setAttribute("aria-label", safe);
+    const px = Math.round(Math.max(28, Math.min(34, 22 + ((zoom || 12) - 10) * 2)));
+    const badge = tier === "severe" && kinds && kinds[0]
+      ? '<span class="kz-badge">' + (ICONS[kinds[0]] || "") + "</span>"
+      : "";
+    const ring = tier === "severe" ? '<span class="kz-ring"></span>' : "";
+    const mark = tier === "unsure" ? '<span class="kz-q">?</span>' : "";
+    el.innerHTML = ring + schoolSvg(tier, px) + mark + badge + '<span class="kz-name">' + safe + "</span>";
     return el;
   }
 
@@ -228,7 +244,7 @@ window.MapStyle = (function () {
     const items = pending.list.filter((s) => bounds.contains([s.lon, s.lat]));
     if (!size) {
       items.forEach((s) => {
-        const el = pin(s.tier, s.kinds);
+        const el = pin(s.tier, s.kinds, s.name, zoom);
         el.addEventListener("click", (ev) => { ev.stopPropagation(); pending.onSelect(s.id); });
         nodes.push(new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([s.lon, s.lat]).addTo(map));
       });
@@ -243,12 +259,13 @@ window.MapStyle = (function () {
     groups.forEach((group) => {
       const severe = group.some((s) => s.tier === "severe");
       const yellow = group.some((s) => s.tier === "yellow");
-      const tier = severe ? "severe" : yellow ? "yellow" : "green";
+      const green = group.some((s) => s.tier === "green");
+      const tier = severe ? "severe" : yellow ? "yellow" : green ? "green" : "unsure";
       const lon = group.reduce((a, s) => a + s.lon, 0) / group.length;
       const lat = group.reduce((a, s) => a + s.lat, 0) / group.length;
       let el;
-      if (group.length === 1 && severe) el = pin("severe", group[0].kinds);
-      else if (group.length === 1) el = pin(group[0].tier, group[0].kinds);
+      if (group.length === 1 && severe) el = pin("severe", group[0].kinds, group[0].name, zoom);
+      else if (group.length === 1) el = pin(group[0].tier, group[0].kinds, group[0].name, zoom);
       else el = clusterEl(group.length, tier);
       const target = group.length === 1 ? group[0].id : group.slice().sort((a, b) => (b.tier === "severe") - (a.tier === "severe"))[0].id;
       el.addEventListener("click", (ev) => {
@@ -261,6 +278,7 @@ window.MapStyle = (function () {
   }
 
   return {
+    schoolIcon: function (tier) { return schoolSvg(tier, 18); },
     mount: function (id) {
       map = new maplibregl.Map({
         container: id,
@@ -285,7 +303,7 @@ window.MapStyle = (function () {
     },
     setSchools: function (list, mode, onSelect) {
       pending = {
-        list: list.map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, tier: s.tier, kinds: s.kinds || [] })),
+        list: list.map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, tier: s.tier, kinds: s.kinds || [], name: s.name || "" })),
         mode: mode,
         onSelect: onSelect
       };

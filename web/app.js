@@ -217,20 +217,25 @@
       if (typeof s.lat !== "number") return;
       const t = tierOf(s);
       counts[t.tier] += 1;
-      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: t.tier, kinds: t.severeKinds });
+      const real = t.heatSevere || t.heatWatch || t.airSevere || t.airWatch || t.asthmaSevere || t.asthmaWatch || t.waterSevere || (s.water && s.water.state === "issue");
+      const tier = !real && (!s.air && !s.heat || t.data) ? "unsure" : t.tier;
+      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: tier, kinds: t.severeKinds, name: s.name });
     });
     MapStyle.setSchools(placed, state.mode, open);
     document.getElementById("count").textContent = list.length + " schools · " + counts.green + " green · " + counts.yellow + " watch · " + counts.severe + " severe";
   }
 
   function legend() {
-    document.getElementById("legend").innerHTML =
-      '<h2>Three tiers</h2><ul>' +
-      '<li><span class="dot ok" style="display:inline-block;vertical-align:middle"></span> Green. Nothing in watch or severe.</li>' +
-      '<li><span class="dot watch" style="display:inline-block;vertical-align:middle"></span> Yellow, still. A room at or above ' + T.heat.watchF + '°F, CO2 ' + T.air.co2Watch + '–' + (T.air.co2Severe - 1) + ' ppm, PM2.5 ' + T.air.pm25Watch + '–' + T.air.pm25Severe + ', asthma above the ' + T.stateAsthmaAverage + '% state average, a fountain that failed or a test older than ' + T.water.staleDays + ' days, or a data question.</li>' +
-      '<li>Moving icon, the serious cases only. ' + T.heat.severeRoomCount + ' rooms at or above ' + T.heat.severeRoomF + '°F, or any room at or above ' + T.heat.severeAnyF + '°F. CO2 at or above ' + T.air.co2Severe + ' ppm. PM2.5 at or above ' + T.air.pm25Severe + ' (EPA unhealthy). Lead at or above ' + T.water.leadActionPpb + ' µg/L. Asthma at or above the ' + T.asthma.severePercentile + 'th percentile and an air or heat problem together.</li>' +
-      '<li>A ? stays in the school panel. A bad sensor never gets a moving icon.</li>' +
-      '</ul>';
+    const icon = function (tier) { return window.MapStyle && MapStyle.schoolIcon ? MapStyle.schoolIcon(tier) : ""; };
+    const rows = [
+      ["green", "All good", "CO2 under " + T.air.co2Watch + " ppm and PM2.5 under " + T.air.pm25Watch + ". Rooms under " + T.heat.watchF + "°F. Lead under " + T.water.leadActionPpb + " µg/L. Asthma at or under the " + T.stateAsthmaAverage + "% state average."],
+      ["yellow", "Keep an eye on it", "CO2 " + T.air.co2Watch + "–" + (T.air.co2Severe - 1) + " ppm, or PM2.5 " + T.air.pm25Watch + "–" + T.air.pm25Severe + ". A room at or above " + T.heat.watchF + "°F. Asthma above " + T.stateAsthmaAverage + "%. A fountain that failed, or a water test older than " + T.water.staleDays + " days."],
+      ["severe", "Needs action now", T.heat.severeRoomCount + " rooms at or above " + T.heat.severeRoomF + "°F, or any room at or above " + T.heat.severeAnyF + "°F. CO2 at or above " + T.air.co2Severe + " ppm. PM2.5 at or above " + T.air.pm25Severe + ". Lead at or above " + T.water.leadActionPpb + " µg/L. Asthma at or above the " + T.asthma.severePercentile + "th percentile with an air or heat problem."],
+      ["unsure", "We're not sure. Data is missing or a sensor looks off.", "A check is not public yet, or a sensor number cannot be a real room. That is not drawn as an emergency."]
+    ];
+    document.getElementById("legend").innerHTML = rows.map(function (row) {
+      return '<details class="key-line"><summary>' + icon(row[0]) + "<span>" + esc(row[1]) + "</span></summary><p>" + esc(row[2]) + "</p></details>";
+    }).join("");
   }
 
   function indicatorBlocks(s) {

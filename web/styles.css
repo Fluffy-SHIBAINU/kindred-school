@@ -139,7 +139,20 @@ button { cursor: pointer; }
   border: 1px solid #111;
   border-radius: 8px;
 }
-#legend { left: 12px; bottom: 28px; padding: 10px 12px; width: min(280px, calc(100% - 24px)); }
+#legend { left: 12px; bottom: 28px; padding: 8px 10px; width: min(230px, calc(100% - 24px)); max-height: 46vh; overflow: auto; }
+.key-line { margin: 2px 0; }
+.key-line summary { cursor: pointer; display: flex; gap: 6px; align-items: center; font-size: 13px; line-height: 1.2; }
+.key-line summary::-webkit-details-marker { display: none; }
+.key-line p { margin: 4px 0 8px 24px; font-size: 12px; color: var(--muted); }
+.kz { width: 44px; height: 44px; display: grid; place-items: center; position: relative; background: transparent; filter: drop-shadow(0 2px 1px rgba(0,0,0,.28)); }
+.kz-ring { position: absolute; width: 34px; height: 34px; border-radius: 50%; border: 2px solid #E07A6A; animation: kzRing 2s ease-out infinite; pointer-events: none; }
+@keyframes kzRing { to { transform: scale(1.6); opacity: 0; } }
+.kz-badge { position: absolute; right: -2px; top: -2px; width: 16px; height: 16px; }
+.kz-badge svg { width: 16px; height: 16px; }
+.kz-q { position: absolute; font-size: 14px; font-weight: 600; color: #333; letter-spacing: 0; text-transform: none; }
+.kz-name { display: none; position: absolute; left: 42px; top: 10px; background: #fff; border: 1px solid #111; border-radius: 6px; padding: 2px 6px; font-size: 12px; white-space: nowrap; letter-spacing: 0; text-transform: none; z-index: 5; }
+.kz:hover .kz-name, .kz:focus .kz-name, .kz:focus-visible .kz-name { display: block; }
+.kz-cluster.kz-unsure { background: #C5C5BE; }
 #learned {
   left: 12px; top: 12px; width: min(300px, calc(100% - 24px));
   padding: 10px 12px; max-height: 220px; overflow: auto;
@@ -262,7 +275,8 @@ dialog::backdrop { background: rgba(17,17,17,0.4); }
     z-index: 1100;
   }
   #rank { display: none; }
-  #legend, #learned { display: none; }
+  #learned { display: none; }
+  #legend { width: min(200px, calc(100% - 24px)); }
 }
 
 @media print {
