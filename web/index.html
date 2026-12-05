@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Healthy Schools for Every Child</title>
+  <meta name="description" content="Protect Your Child. A map of school air, heat, water, and asthma.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 12 L8 4 L14 12' fill='none' stroke='%23111' stroke-width='1.4'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#map">Skip to the map</a>
+  <header class="top">
+    <div class="brand">
+      <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 12.5 L8 3.2 L14.5 12.5" fill="none" stroke="#111" stroke-width="1.2"/></svg>
+      <div>
+        <p class="name">Healthy Schools for Every Child</p>
+        <p class="tag">Protect Your Child</p>
+      </div>
+    </div>
+    <div class="switches">
+      <div class="pills" role="group" aria-label="Place">
+        <button type="button" id="region-boston" data-region="boston">Boston</button>
+        <button type="button" id="region-ma" data-region="ma">Massachusetts</button>
+      </div>
+      <div class="pills" role="group" aria-label="Who is looking">
+        <button type="button" id="mode-parent" data-mode="parent">Parent</button>
+        <button type="button" id="mode-school" data-mode="school">School</button>
+      </div>
+    </div>
+  </header>
+  <div class="toolbar">
+    <label class="search">
+      <span class="micro">Find a school</span>
+      <input id="q" type="search" placeholder="Type a name" autocomplete="off">
+    </label>
+    <div class="chips" role="group" aria-label="Show schools with">
+      <button type="button" data-filter="air">Air</button>
+      <button type="button" data-filter="heat">Heat</button>
+      <button type="button" data-filter="asthma">Asthma</button>
+      <button type="button" data-filter="water">Water</button>
+      <button type="button" data-filter="data">Data</button>
+    </div>
+    <p id="count" class="micro"></p>
+    <button type="button" class="light" id="refresh-air">Refresh air</button>
+  </div>
+  <p class="disclaimer">Public readings, plus a few simulated files labeled as such. Not BPS policy. Not medical advice. A child’s asthma note stays on this device.</p>
+  <div class="stage">
+    <div id="map" role="application" aria-label="School map"></div>
+    <aside id="rank" hidden></aside>
+    <aside id="panel" hidden></aside>
+    <aside id="learned">
+      <p class="micro">What the bots learned</p>
+      <div id="learned-body"><p>No change proposed yet.</p></div>
+    </aside>
+    <div id="legend"></div>
+  </div>
+  <dialog id="letter">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2 id="letter-title">Letter</h2>
+        <button class="textish" value="close">Close</button>
+      </header>
+      <article id="letter-body"></article>
+      <div class="dialog-actions">
+        <button type="button" class="dark" id="letter-send">Approve</button>
+        <button class="light" value="close">Keep editing</button>
+      </div>
+      <p id="letter-note" class="micro"></p>
+    </form>
+  </dialog>
+  <script src="vendor/maplibre-gl.js"></script>
+  <script src="vendor/toytown-gl.umd.js"></script>
+  <script src="map-style.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+data/healthy.sqlite
+data/schools_live.json
+__pycache__/
+*.pyc
+.venv/
