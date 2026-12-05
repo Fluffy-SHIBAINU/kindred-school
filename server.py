@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Healthy Schools for Every Child. One process serves the map and the bots."""
+import hashlib
 import hmac
 import json
 import logging
@@ -7,6 +8,8 @@ import os
 import sqlite3
 import statistics
 import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -92,7 +95,8 @@ def init_db():
             CREATE TABLE IF NOT EXISTS repair_requests (
               id INTEGER PRIMARY KEY,
               ts TEXT, school_code TEXT, issue TEXT, evidence TEXT,
-              status TEXT, builders TEXT, researched_by TEXT
+              status TEXT, builders TEXT, researched_by TEXT,
+              request_type TEXT, trade TEXT
             );
             """
         )
@@ -103,6 +107,8 @@ def init_db():
         ensure_column(conn, "proposals", "rule", "TEXT")
         ensure_column(conn, "proposals", "change", "TEXT")
         ensure_column(conn, "proposals", "evidence", "TEXT")
+        ensure_column(conn, "repair_requests", "request_type", "TEXT")
+        ensure_column(conn, "repair_requests", "trade", "TEXT")
 
 
 def ensure_column(conn, table, name, typedef):
@@ -532,7 +538,10 @@ def post_bot_webhook(payload):
     if not url:
         return
     secret = os.environ.get("BOT_WEBHOOK_SECRET") or ""
-    raw = json.dumps(payload).encode()
+    raw = json.dumps(payload).encode("utf-8")
+    stamp = str(int(time.time()))
+    signed = stamp.encode("utf-8") + b"." + raw
+    digest = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
 
     def send():
         try:
@@ -541,13 +550,15 @@ def post_bot_webhook(payload):
                 data=raw,
                 headers={
                     "Content-Type": "application/json",
-                    "User-Agent": UA,
-                    "X-Bot-Secret": secret,
+                    "X-Kindred-Signature": f"t={stamp},v1={digest}",
                 },
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
+                log.warning("Grok Bot webhook status %s", resp.status)
                 resp.read()
+        except urllib.error.HTTPError as exc:
+            log.warning("Grok Bot webhook status %s", exc.code)
         except Exception as exc:
             log.warning("Grok Bot webhook failed: %s", exc)
 
@@ -1308,10 +1319,23 @@ def lifecycle_approve(issue_id: int):
 SEED_BUILDERS = DATA / "seed_builders.json"
 
 
+REQUEST_TRADES = {
+    "cooling_repair": "HVAC/cooling",
+    "ventilation_fix": "HVAC/ventilation & air balancing",
+    "reinspection": "mechanical/IAQ inspector or test & balance firm",
+    "water_fix": "plumbing / certified lab",
+    "asthma_triggers": "IAQ / pest / mold remediation",
+    "heating_repair": "boiler/HVAC",
+}
+SEED_REQUEST_TYPES = {"cooling_repair", "ventilation_fix"}
+
+
 class RepairIn(BaseModel):
     school_code: str
     issue: str
     evidence: str | None = None
+    request_type: str | None = None
+    trade: str | None = None
 
 
 class BuilderLetter(BaseModel):
@@ -1411,6 +1435,8 @@ def public_repair(row):
         "issue": row["issue"],
         "evidence": row["evidence"] or "",
         "status": row["status"],
+        "request_type": row["request_type"] or "",
+        "trade": row["trade"] or "",
         "builders": builders,
         "researched_by": row["researched_by"] or "",
     }
@@ -1425,18 +1451,20 @@ def repair_webhook(body):
         "school_name": body["school_name"],
         "issue": body["issue"],
         "evidence": body["evidence"],
+        "request_type": body.get("request_type") or "",
+        "trade": body.get("trade") or "",
         "status": body["status"],
     })
 
 
-def insert_repair(school_code, issue, evidence, builders=None, researched_by="", status="researching"):
+def insert_repair(school_code, issue, evidence, builders=None, researched_by="", status="researching", request_type="", trade=""):
     stored = json.dumps(builders or [])
     with db() as conn:
         cur = conn.execute(
             """INSERT INTO repair_requests
-               (ts, school_code, issue, evidence, status, builders, researched_by)
-               VALUES (?,?,?,?,?,?,?)""",
-            (iso_now(), school_code, issue, evidence or "", status, stored, researched_by),
+               (ts, school_code, issue, evidence, status, builders, researched_by, request_type, trade)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (iso_now(), school_code, issue, evidence or "", status, stored, researched_by, request_type, trade),
         )
         row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (cur.lastrowid,)).fetchone()
     return public_repair(row)
@@ -1454,21 +1482,32 @@ def seed_repair_request():
             (code,),
         ).fetchall()
         for row in rows:
+            rtype = row["request_type"] or ""
+            if rtype and rtype not in SEED_REQUEST_TYPES:
+                continue
             try:
                 current = json.loads(row["builders"] or "[]")
             except json.JSONDecodeError:
                 current = []
-            if current:
+            if current and rtype in SEED_REQUEST_TYPES:
                 return
+            if current:
+                continue
+            kind = rtype or "cooling_repair"
             conn.execute(
-                "UPDATE repair_requests SET status='builders_ready', builders=?, researched_by=? WHERE id=?",
-                (packed, seed["researched_by"], row["id"]),
+                """UPDATE repair_requests
+                   SET status='builders_ready', builders=?, researched_by=?, request_type=?, trade=?
+                   WHERE id=?""",
+                (packed, seed["researched_by"], kind, REQUEST_TRADES[kind], row["id"]),
             )
             audit("monitor", "seed-builders", f"Loaded {len(seed['builders'])} builders onto request #{row['id']}.")
             return
     school = find_school(code)
-    issue = "A room was too hot, and asthma is high" if not school else issue_title(tier_of(school))
-    insert_repair(code, issue, evidence(school) if school else "", seed["builders"], seed["researched_by"], "builders_ready")
+    issue = "Too hot in class today"
+    insert_repair(
+        code, issue, evidence(school) if school else "", seed["builders"], seed["researched_by"],
+        "builders_ready", "cooling_repair", REQUEST_TRADES["cooling_repair"],
+    )
     audit("monitor", "seed-builders", f"Loaded {len(seed['builders'])} builders for {code}.")
 
 
@@ -1492,12 +1531,23 @@ def create_repair_request(body: RepairIn):
     if not issue:
         raise HTTPException(400, "issue is required")
     evidence_text = (body.evidence or "").strip()
+    request_type = (body.request_type or "").strip()
+    if request_type and request_type not in REQUEST_TRADES:
+        raise HTTPException(400, "Unknown request_type")
+    trade = (body.trade or "").strip() or REQUEST_TRADES.get(request_type, "")
     seed = read_seed_builders()
-    use_seed = seed and (not seed["school_code"] or seed["school_code"] == code)
+    use_seed = (
+        seed
+        and (not seed["school_code"] or seed["school_code"] == code)
+        and request_type in SEED_REQUEST_TYPES
+    )
     if use_seed:
-        saved = insert_repair(code, issue, evidence_text, seed["builders"], seed["researched_by"], "builders_ready")
+        saved = insert_repair(
+            code, issue, evidence_text, seed["builders"], seed["researched_by"],
+            "builders_ready", request_type, trade,
+        )
     else:
-        saved = insert_repair(code, issue, evidence_text)
+        saved = insert_repair(code, issue, evidence_text, request_type=request_type, trade=trade)
     audit("repair", "researching", f"#{saved['id']} {code} {issue}")
     repair_webhook(saved)
     return saved

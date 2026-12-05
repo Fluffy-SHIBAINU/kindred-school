@@ -51,14 +51,17 @@
     return state.region === "boston" ? DATA.boston : DATA.boston.concat(DATA.massachusetts);
   }
   function byId(id) { return schools().find((s) => s.id === id); }
+  function isClassroom(name) {
+    return !/roof|bus|outdoor|outside|exterior|parking|playground|sidewalk/i.test(String(name || ""));
+  }
   function tierOf(s) {
-    const rooms = (s.heat && s.heat.hotRooms) || [];
+    const rooms = ((s.heat && s.heat.hotRooms) || []).filter((r) => r && isClassroom(r[0]));
     const temps = rooms.map((r) => r[1]);
     const hot = temps.filter((t) => t >= T.heat.watchF).length;
     const heatSevere = temps.filter((t) => t >= T.heat.severeRoomF).length >= T.heat.severeRoomCount || temps.some((t) => t >= T.heat.severeAnyF);
     const heatWatch = !heatSevere && hot >= 1;
     const air = s.air || {};
-    const co2 = air.co2High || 0;
+    const co2 = isClassroom(air.co2Room) ? (air.co2High || 0) : 0;
     const pm = air.pmHigh || 0;
     const pmFault = pm >= T.air.pm25Fault;
     const co2Fault = !!(air.fault);
@@ -387,6 +390,8 @@
       (b.school ? ' data-school="' + esc(b.school) + '"' : "") +
       (b.request ? ' data-request="' + esc(b.request) + '"' : "") +
       (b.index != null ? ' data-index="' + esc(b.index) + '"' : "") +
+      (b.type ? ' data-type="' + esc(b.type) + '"' : "") +
+      (b.trade ? ' data-trade="' + esc(b.trade) + '"' : "") +
       ">" + esc(b.label) + "</button>"
     ).join("") + "</div>";
   }
@@ -561,22 +566,57 @@
   function repairsFor(schoolId) {
     return (REPAIRS || []).filter((item) => item.school_code === schoolId);
   }
-  function amberIssues(s) {
+  function requestTitle(type) {
+    return {
+      cooling_repair: "Cooling repair quote",
+      ventilation_fix: "Ventilation fix",
+      reinspection: "New inspection",
+      water_fix: "Water testing & fixture fix",
+      asthma_triggers: "Asthma-trigger cleanup",
+      heating_repair: "Heating repair"
+    }[type] || "";
+  }
+  function typedIssues(s) {
     if (!s) return [];
     const tone = tierOf(s);
     const rows = [];
-    if (tone.heatSevere) rows.push("Too hot in class today");
-    else if (tone.heatWatch) rows.push("Classrooms are getting hot");
-    if (tone.airSevere) rows.push("Classroom air needs action");
-    else if (tone.airWatch) rows.push("Classroom air needs a look");
-    if (tone.waterSevere || (s.water && s.water.state === "issue")) rows.push("A fountain needs a repair");
-    if (tone.asthmaSevere) rows.push("Asthma is high and the building is stressed");
+    if (tone.heatSevere || tone.heatWatch) {
+      rows.push({ type: "cooling_repair", trade: "HVAC/cooling", label: "Request cooling repair quote", issue: tone.heatSevere ? "Too hot in class today" : "Classrooms are getting hot" });
+    }
+    const boiler = s.simulated && s.simulated["Boiler / heating plant"];
+    const cold = s.heat && s.heat.tempHigh != null && s.heat.tempHigh < 65 && !tone.heatWatch && !tone.heatSevere;
+    if (cold || (boiler && boiler !== "Good")) {
+      rows.push({ type: "heating_repair", trade: "boiler/HVAC", label: "Request heating repair", issue: "Heating or the boiler needs a repair" });
+    }
+    if (tone.airSevere || tone.airWatch) {
+      rows.push({ type: "ventilation_fix", trade: "HVAC/ventilation & air balancing", label: "Request ventilation fix", issue: tone.airSevere ? "Classroom air needs action" : "Classroom air needs a look" });
+    }
+    if (s.buildbps) {
+      rows.push({ type: "reinspection", trade: "mechanical/IAQ inspector or test & balance firm", label: "Request a new inspection", issue: "This hasn't been checked since 2015" });
+    }
+    if (tone.waterSevere || (s.water && s.water.state === "issue")) {
+      rows.push({ type: "water_fix", trade: "plumbing / certified lab", label: "Request water testing & fixture fix", issue: "A fountain needs a repair" });
+    }
+    if (s.asthma && (tone.asthmaSevere || tone.asthmaWatch)) {
+      rows.push({ type: "asthma_triggers", trade: "IAQ / pest / mold remediation", label: "Request asthma-trigger cleanup", issue: "Asthma is high in this building" });
+    }
     return rows;
+  }
+  function issueRequestType(issue) {
+    const title = ((issue && issue.title) || "").toLowerCase();
+    if (/cold|boiler/.test(title)) return "heating_repair";
+    if (/hot|heat|warm/.test(title)) return "cooling_repair";
+    if (/stuffy|air|co2|ventilat/.test(title)) return "ventilation_fix";
+    if (/fountain|water|lead/.test(title)) return "water_fix";
+    if (/asthma/.test(title)) return "asthma_triggers";
+    if (/inspect|check/.test(title)) return "reinspection";
+    return "";
   }
   function routerCard(req) {
     if (!req) return "";
+    const title = requestTitle(req.request_type) || req.issue;
     if (req.status === "researching" || !(req.builders || []).length) {
-      return '<article class="router"><p>Kindred router is researching builders…</p><p class="note">' + esc(req.issue) + "</p></article>";
+      return '<article class="router"><p>' + esc(title) + " — researching builders…</p></article>";
     }
     const cards = (req.builders || []).map((builder, index) => {
       if (builder.status === "skipped") return "";
@@ -596,26 +636,61 @@
         letterHtml + sent + actions + "</article>";
     }).join("");
     const credit = req.researched_by ? "Researched by " + req.researched_by : "Researched by Grok Bot · Kindred router";
-    return '<p class="note">' + esc(credit) + "</p>" + cards;
+    return '<p><strong>' + esc(title) + '</strong></p><p class="note">' + esc(credit) + "</p>" + cards;
   }
-  function routerBlock(s) {
+  function routerBlock(s, suggestType) {
     if (!s) return "";
     const mine = repairsFor(s.id);
-    const openIssue = {};
+    const openType = {};
     mine.forEach((item) => {
-      if (item.status !== "sent") openIssue[item.issue] = true;
+      if (item.status !== "sent" && item.request_type) openType[item.request_type] = true;
     });
-    const buttons = amberIssues(s).filter((issue) => !openIssue[issue]).map((issue) =>
-      pilotButtons([{ act: "router", school: s.id, topic: issue, label: "Send repair request", suggest: true }])
+    const buttons = typedIssues(s).filter((row) => !openType[row.type]).map((row) =>
+      pilotButtons([{
+        act: "router",
+        school: s.id,
+        topic: row.issue,
+        type: row.type,
+        trade: row.trade,
+        label: row.label,
+        suggest: row.type === suggestType
+      }])
     ).join("");
     return buttons + mine.map(routerCard).join("");
+  }
+  function staleBlock(s) {
+    if (!s || !s.buildbps || state.mode === "parent") return "";
+    const year = "2015";
+    const vent = s.buildbps.vent || "not rated";
+    const note = "Ventilation was " + vent + ". Air quality was " + (s.buildbps.aq || "not rated") + ".";
+    let buttons;
+    if (state.mode === "admin") {
+      const issue = issuesFor(s.id)[0];
+      buttons = pilotButtons([
+        { act: "fix", school: s.id, topic: "Schedule a re-inspection of ventilation at " + s.name + ". Last check was " + year + ".", label: "Schedule re-inspection", suggest: true },
+        { act: issue ? "budget" : "fix", issue: issue && issue.id, school: s.id, topic: "Approve priority and budget for ventilation at " + s.name + ".", label: "Approve priority and budget" },
+        { act: issue ? "assign" : "fix", issue: issue && issue.id, school: s.id, topic: "Assign a builder for the ventilation work at " + s.name + ".", label: "Assign a builder" }
+      ]);
+    } else if (state.mode === "builder") {
+      const issue = issuesFor(s.id)[0];
+      buttons = pilotButtons([
+        { act: "fix", school: s.id, issue: issue && issue.id, topic: "Inspect " + s.name + " and draft a quote for ventilation. Last check was " + year + ".", label: "Inspect and draft a quote", suggest: true },
+        { act: issue && issue.suggested === "done" ? "done" : "fix", issue: issue && issue.id, school: s.id, topic: "Mark the ventilation work done at " + s.name + " and record the new reading.", label: "Mark done with a photo and a new reading" }
+      ]);
+    } else {
+      buttons = pilotButtons([
+        { act: "fix", school: s.id, topic: "Request a current ventilation inspection from facilities at " + s.name + ". The " + year + " visit said ventilation was " + vent + ".", label: "Request inspection from facilities", suggest: true },
+        { act: "fix", school: s.id, topic: "Add a CO2 sensor in the rooms at " + s.name + " that have not been checked since " + year + ".", label: "Add a CO2 sensor to those rooms" },
+        { act: "ask", school: s.id, topic: "Tell parents what is happening about ventilation at " + s.name + " since the " + year + " inspection.", label: "Tell parents what's happening" }
+      ]);
+    }
+    return '<article class="verdict watch"><p class="verdict-line">Keep an eye on it: this hasn\'t been checked since ' + year + '.</p><p>' + esc(note) + "</p>" + buttons + "</article>";
   }
   function schoolButtons(issue) {
     if (issue.suggested === "approve" && (issue.draftAction === "repair" || issue.draftAction === "fixed" || issue.draftAction === "tell")) {
       return approveCard(issue);
     }
     return pilotButtons([
-      { act: "router", school: issue.schoolId, topic: issue.title, label: "Send repair request", suggest: issue.suggested === "repair" },
       { act: "tell", issue: issue.id, label: "Tell parents", suggest: issue.suggested === "tell" },
       { act: "fixed", issue: issue.id, label: "Mark fixed", suggest: issue.suggested === "fixed" }
     ]);
@@ -637,7 +712,7 @@
       s.name,
       issue && issue.suggested === "approve" ? "Ready for you" : (issue ? issue.statusLine : sensor.label),
       issue ? issue.title : sensor.why,
-      save + list + routerBlock(s) + (issue ? schoolButtons(issue) : "<p>No open repair at this school.</p>") + evidenceBlock(s)
+      save + list + routerBlock(s, issue && issue.suggested === "repair" ? issueRequestType(issue) : "") + staleBlock(s) + (issue ? schoolButtons(issue) : "<p>No open repair at this school.</p>") + evidenceBlock(s)
     );
   }
   function adminButtons(issue) {
@@ -680,7 +755,7 @@
       "Citywide",
       requests.length ? "Open requests are waiting" : "Nothing is waiting on you",
       focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first.",
-      adminButtons(focus) + learnedBlock() + routerBlock(byId((focus && focus.schoolId) || state.selected)) +
+      adminButtons(focus) + learnedBlock() + routerBlock(byId((focus && focus.schoolId) || state.selected), focus && focus.suggested === "repair" ? issueRequestType(focus) : "") + staleBlock(byId((focus && focus.schoolId) || state.selected)) +
       '<div class="block"><h3>Top 10 riskiest schools</h3>' + list + "</div>" +
       '<div class="block"><h3>Oldest open requests</h3>' + reqs + "</div>" +
       evidenceBlock(focus && byId(focus.schoolId))
@@ -710,7 +785,7 @@
       job.suggested === "approve" ? "Ready for you" : job.title,
       job.address ? "Where: " + job.address : job.statusLine,
       "<p>What: " + esc(job.title) + "</p><p>Why: " + esc(job.detail) + "</p>" +
-      builderButtons(job) + photoHtml(job) + evidenceBlock(byId(job.schoolId))
+      builderButtons(job) + staleBlock(byId(job.schoolId)) + photoHtml(job) + evidenceBlock(byId(job.schoolId))
     );
   }
   function renderPanel() {
@@ -1011,7 +1086,9 @@
     api("/api/repair-requests", {
       school_code: schoolId,
       issue: t.dataset.topic || "Repair",
-      evidence: school ? (school.name + ". " + plainStatus(school).why) : ""
+      evidence: school ? (school.name + ". " + plainStatus(school).why) : "",
+      request_type: t.dataset.type || "",
+      trade: t.dataset.trade || ""
     }).then(() => {
       log("Kindred router is researching builders.");
       return refreshRepairs();
@@ -1036,8 +1113,9 @@
       reader.readAsDataURL(file);
     });
   }
-  function parentAct(act, topic) {
-    const s = byId(state.selected || state.childSchool || LIFE.demoSchoolId);
+  function parentAct(act, topic, schoolId) {
+    const fallback = state.mode === "school" ? state.mySchool : state.childSchool;
+    const s = byId(schoolId || state.selected || fallback || LIFE.demoSchoolId);
     if (!s) return;
     if (act === "approve-draft") {
       const draft = parentDraft(s.id);
@@ -1084,7 +1162,7 @@
       return;
     }
     if (act === "alert" || act === "ask" || act === "write" || act === "fix" || act === "records" || act === "committee" || act === "approve-draft") {
-      parentAct(act, t.dataset.topic || "");
+      parentAct(act, t.dataset.topic || "", t.dataset.school || "");
       return;
     }
     if (act === "learn") {
