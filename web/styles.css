@@ -147,7 +147,109 @@ button { cursor: pointer; }
 .kz, .kz-cluster { width: 44px; height: 44px; min-width: 44px; min-height: 44px; display: grid; place-items: center; position: relative; pointer-events: auto; cursor: pointer; }
 .kz-dim, .kz-cluster.kz-dim { filter: grayscale(1); opacity: 0.28; pointer-events: none; cursor: default; }
 .kz-dim .kz-ring, .kz-dim .kz-badge { display: none; }
-.kz { background: transparent; filter: drop-shadow(0 2px 1px rgba(0,0,0,.28)); }
+.kz { background: transparent; }
+button.kz.ks-marker { width: 44px; height: 56px; min-width: 44px; min-height: 56px; filter: none; overflow: visible; }
+
+/* ===== Kindred School map markers ===== */
+.ks-marker {
+  position: absolute;
+  width: 44px;
+  height: 56px;
+  pointer-events: auto;
+}
+.ks-marker-building {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  display: block;
+  z-index: 2;
+  transform-origin: 50% 100%;
+  animation: ks-bounce 1.6s ease-in-out infinite;
+  animation-delay: var(--delay, 0s);
+}
+.ks-marker-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 36px;
+  height: 12px;
+  display: block;
+  z-index: 1;
+  pointer-events: none;
+  transform: translateX(-50%) scale(1);
+  transform-origin: 50% 50%;
+  animation: ks-shadow 1.6s ease-in-out infinite;
+  animation-delay: var(--delay, 0s);
+}
+@keyframes ks-bounce {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-6px); }
+}
+@keyframes ks-shadow {
+  0%, 100% { transform: translateX(-50%) scale(1);    opacity: .7; }
+  50%      { transform: translateX(-50%) scale(0.8);  opacity: .4; }
+}
+.ks-marker--action .ks-marker-building { animation-name: ks-bounce-action; }
+.ks-marker--action .ks-marker-shadow { animation-name: ks-shadow-action; }
+@keyframes ks-bounce-action {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-10px); }
+}
+@keyframes ks-shadow-action {
+  0%, 100% { transform: translateX(-50%) scale(1);    opacity: .75; }
+  50%      { transform: translateX(-50%) scale(0.7);  opacity: .32; }
+}
+.ks-marker-ring { display: none; }
+.ks-marker--action .ks-marker-ring {
+  display: block;
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  border: 2px solid #ec4b37;
+  border-radius: 50%;
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 0;
+  animation: ks-pulse 1.6s ease-out infinite;
+  animation-delay: var(--delay, 0s);
+}
+@keyframes ks-pulse {
+  0%   { transform: scale(0.7); opacity: .55; }
+  100% { transform: scale(1.85); opacity: 0; }
+}
+.ks-marker--good { --ks-glow: #3DDC97; }
+.ks-marker--watch { --ks-glow: #E0B325; }
+.ks-marker--action { --ks-glow: #ec4b37; }
+.ks-marker--unknown { --ks-glow: #9aa0a6; }
+.ks-marker--selected .ks-marker-building {
+  filter: drop-shadow(0 0 8px var(--ks-glow));
+  animation-name: ks-bounce-selected;
+}
+.ks-marker--action.ks-marker--selected .ks-marker-building { animation-name: ks-bounce-action-selected; }
+@keyframes ks-bounce-selected {
+  0%, 100% { transform: translateY(0) scale(1.15); }
+  50%      { transform: translateY(-6px) scale(1.15); }
+}
+@keyframes ks-bounce-action-selected {
+  0%, 100% { transform: translateY(0) scale(1.15); }
+  50%      { transform: translateY(-10px) scale(1.15); }
+}
+.kz-dim .ks-marker-building,
+.kz-dim .ks-marker-shadow,
+.kz-dim .ks-marker-ring { animation: none !important; }
+.kz-dim.ks-marker--selected .ks-marker-building { transform: scale(1.15); }
+@media (prefers-reduced-motion: reduce) {
+  .ks-marker-building,
+  .ks-marker-shadow,
+  .ks-marker-ring { animation: none !important; }
+  .ks-marker--selected .ks-marker-building { transform: scale(1.15); }
+}
+.key-line summary img.ks-legend { width: 22px; height: 22px; object-fit: contain; }
 .kz svg, .kz path, .kz-hit { pointer-events: auto; }
 .kz-ring { position: absolute; width: 34px; height: 34px; border-radius: 50%; border: 2px solid #E07A6A; animation: kzRing 2s ease-out infinite; pointer-events: none; }
 @keyframes kzRing { to { transform: scale(1.6); opacity: 0; } }

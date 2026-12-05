@@ -209,21 +209,35 @@ window.MapStyle = (function () {
       "</svg>";
   }
 
-  function pin(tier, kinds, name, zoom, dim) {
+  const MARKER_STATE = { green: "good", yellow: "watch", severe: "action", unsure: "unknown" };
+
+  function markerDelay(id) {
+    const text = String(id || "");
+    let n = 0;
+    for (let i = 0; i < text.length; i++) n = (n + text.charCodeAt(i) * (i + 1)) % 7;
+    return (n * 0.18).toFixed(2) + "s";
+  }
+
+  function markerImg(cls, webp, png, w, h) {
+    return '<img class="' + cls + '" src="' + webp + '" width="' + w + '" height="' + h + '" alt="" onerror="this.onerror=null;this.src=\'' + png + '\'">';
+  }
+
+  function pin(tier, kinds, name, zoom, dim, selected, id) {
     const el = document.createElement("button");
     el.type = "button";
-    el.className = "kz kz-" + tier + (dim ? " kz-dim" : "");
+    const state = MARKER_STATE[tier] || "unknown";
+    el.className = "kz ks-marker ks-marker--" + state + (selected ? " ks-marker--selected" : "") + (dim ? " kz-dim" : "");
+    el.style.setProperty("--delay", markerDelay(id));
     const safe = String(name || "School").replace(/[&<>"']/g, "");
     el.title = safe;
     el.setAttribute("aria-label", dim ? safe + ", not one of your schools" : safe);
     if (dim) el.disabled = true;
-    const px = Math.round(Math.max(28, Math.min(34, 22 + ((zoom || 12) - 10) * 2)));
     const badge = tier === "severe" && kinds && kinds[0]
       ? '<span class="kz-badge">' + (ICONS[kinds[0]] || "") + "</span>"
       : "";
-    const ring = tier === "severe" ? '<span class="kz-ring"></span>' : "";
-    const mark = tier === "unsure" ? '<span class="kz-q">?</span>' : "";
-    el.innerHTML = ring + schoolSvg(tier, px) + mark + badge + '<span class="kz-name">' + safe + "</span>";
+    const face = markerImg("ks-marker-building", "markers/128/" + state + ".webp", "markers/128/" + state + ".png", 44, 44);
+    const shadow = markerImg("ks-marker-shadow", "markers/shadow.webp", "markers/shadow.png", 36, 12);
+    el.innerHTML = '<span class="ks-marker-ring" aria-hidden="true"></span>' + shadow + face + badge + '<span class="kz-name">' + safe + "</span>";
     return el;
   }
 
@@ -270,7 +284,7 @@ window.MapStyle = (function () {
     const items = pending.list.filter((s) => bounds.contains([s.lon, s.lat]));
     if (!size) {
       items.forEach((s) => {
-        const el = pin(s.tier, s.kinds, s.name, zoom, s.dim);
+        const el = pin(s.tier, s.kinds, s.name, zoom, s.dim, s.selected, s.id);
         if (!s.dim) armMarker(el, s.id);
         nodes.push(new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([s.lon, s.lat]).addTo(map));
       });
@@ -291,8 +305,8 @@ window.MapStyle = (function () {
       const lat = group.reduce((a, s) => a + s.lat, 0) / group.length;
       const dim = group.every((s) => s.dim);
       let el;
-      if (group.length === 1 && severe) el = pin("severe", group[0].kinds, group[0].name, zoom, dim);
-      else if (group.length === 1) el = pin(group[0].tier, group[0].kinds, group[0].name, zoom, dim);
+      if (group.length === 1 && severe) el = pin("severe", group[0].kinds, group[0].name, zoom, dim, group[0].selected, group[0].id);
+      else if (group.length === 1) el = pin(group[0].tier, group[0].kinds, group[0].name, zoom, dim, group[0].selected, group[0].id);
       else el = clusterEl(group.length, tier);
       if (dim) el.classList.add("kz-dim");
       const inScope = group.filter((s) => !s.dim);
@@ -315,7 +329,10 @@ window.MapStyle = (function () {
   }
 
   return {
-    schoolIcon: function (tier) { return schoolSvg(tier, 18); },
+    schoolIcon: function (tier) {
+      const state = MARKER_STATE[tier] || "unknown";
+      return markerImg("ks-legend", "markers/128/" + state + ".webp", "markers/128/" + state + ".png", 22, 22);
+    },
     mount: function (id) {
       map = new maplibregl.Map({
         container: id,
@@ -345,7 +362,7 @@ window.MapStyle = (function () {
     },
     setSchools: function (list, mode, onSelect) {
       pending = {
-        list: list.map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, tier: s.tier, kinds: s.kinds || [], name: s.name || "", dim: !!s.dim })),
+        list: list.map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, tier: s.tier, kinds: s.kinds || [], name: s.name || "", dim: !!s.dim, selected: !!s.selected })),
         mode: mode,
         onSelect: onSelect
       };

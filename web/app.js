@@ -246,7 +246,7 @@
       counts[t.tier] += 1;
       const real = t.heatSevere || t.heatWatch || t.airSevere || t.airWatch || t.asthmaSevere || t.asthmaWatch || t.waterSevere || (s.water && s.water.state === "issue");
       const tier = !real && (!s.air && !s.heat || t.data) ? "unsure" : t.tier;
-      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: tier, kinds: t.severeKinds, name: s.name, dim: !!(scope && scope.indexOf(s.id) < 0) });
+      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: tier, kinds: t.severeKinds, name: s.name, dim: !!(scope && scope.indexOf(s.id) < 0), selected: s.id === state.selected });
     });
     MapStyle.setSchools(placed, state.mode, open);
     document.getElementById("count").textContent = list.length + " schools · " + counts.green + " green · " + counts.yellow + " watch · " + counts.severe + " severe";
@@ -949,6 +949,7 @@
     if (box) box.remove();
     state.hidePanel = false;
     state.selected = id;
+    drawMarkers();
     MapStyle.flyTo(s.lat, s.lon);
     renderPanel();
     renderRank();
