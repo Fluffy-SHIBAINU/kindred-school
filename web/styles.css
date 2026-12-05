@@ -1,6 +1,6 @@
 :root {
   --ink: #111;
-  --muted: #5e5e5e;
+  --muted: #3f3f3f;
   --paper: #f6f6f4;
   --line: #deded8;
   --hot: #8a4038;
@@ -594,23 +594,26 @@ label.note input, label.note textarea, .where { max-width: 100%; }
   .name { font-size: 18px; }
   .toolbar { flex-direction: column; align-items: stretch; }
   .leaflet-control-zoom { display: none; }
+  .side-menu { position: relative; z-index: 1250; background: var(--paper); }
   #panel {
     top: auto; left: 0; right: 0; bottom: 0;
     width: 100%;
-    height: 70vh;
+    height: min(58vh, 520px);
     border-radius: 12px 12px 0 0;
     background: #f6f6f4;
     z-index: 1100;
   }
+  .drawer { top: 64px; }
+  button, .bell-row, .school-hits button, .rank-btn { min-height: 44px; }
   #rank { display: none; }
   #learned { display: none; }
   #legend { width: min(200px, calc(100% - 24px)); }
 }
 
-.bell-wrap { position: relative; z-index: 700; }
-.bell { position: relative; width: 40px; min-width: 40px; height: 34px; border-radius: 999px; border: 1px solid #d4d4ce; background: #fbfbfa; padding: 0; }
+.bell-wrap { position: relative; z-index: 1300; }
+.bell { position: relative; width: 44px; min-width: 44px; height: 44px; border-radius: 999px; border: 1px solid #d4d4ce; background: #fbfbfa; padding: 0; }
 .bell-count { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: #8a4038; color: #fff; font-size: 10px; line-height: 16px; letter-spacing: 0; }
-.bell-menu { position: absolute; right: 0; top: 40px; width: min(320px, 70vw); background: #fff; border: 1px solid #111; border-radius: 12px; padding: 8px 12px; z-index: 700; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.bell-menu { position: absolute; right: 0; top: 48px; width: min(320px, calc(100vw - 24px)); max-height: min(50vh, 320px); overflow: auto; background: #fff; border: 1px solid #111; border-radius: 12px; padding: 8px 12px; z-index: 1300; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
 .bell-menu p { margin: 8px 0; font-size: 14px; }
 .bell-menu small { display: block; color: var(--muted); font-size: 11px; }
 .bell-row { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 8px 0; text-transform: none; letter-spacing: 0; font-size: 14px; }
@@ -639,7 +642,7 @@ label.note input, label.note textarea, .where { max-width: 100%; }
   border-radius: 999px;
   border: 1px solid #d4d4ce;
   background: #fbfbfa;
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 12px;
   font-size: 12px;
   letter-spacing: 0;

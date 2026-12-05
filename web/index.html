@@ -18,14 +18,14 @@
     <div class="brand">
       <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 12.5 L8 3.2 L14.5 12.5" fill="none" stroke="#111" stroke-width="1.2"/></svg>
       <div>
-        <p class="name">Healthy Schools for Every Child</p>
+        <h1 class="name">Healthy Schools for Every Child</h1>
         <p class="tag">Protect Your Child</p>
       </div>
     </div>
     <div class="switches">
-      <div class="pills" role="group" aria-label="Place">
-        <button type="button" id="region-boston" data-region="boston">Boston</button>
-        <button type="button" id="region-ma" data-region="ma">Massachusetts</button>
+      <div class="pills" role="tablist" aria-label="Place">
+        <button type="button" id="region-boston" role="tab" data-region="boston">Boston</button>
+        <button type="button" id="region-ma" role="tab" data-region="ma">Massachusetts</button>
       </div>
       <button type="button" id="role-chip" class="role-chip">Viewing as Parent · change</button>
       <div class="bell-wrap">
@@ -38,7 +38,7 @@
     </div>
   </header>
   <p class="disclaimer" id="disclaimer">Public readings. Not medical advice. Your child’s asthma note stays on this device.</p>
-  <div class="stage">
+  <main class="stage">
     <aside id="menu" class="side-menu">
       <label class="search">
         <span class="micro">Find a school</span>
@@ -68,7 +68,7 @@
     </aside>
     <div id="legend"></div>
     <aside id="drawer" class="drawer" hidden></aside>
-  </div>
+  </main>
   <dialog id="who">
     <form method="dialog">
       <h2>Who are you?</h2>

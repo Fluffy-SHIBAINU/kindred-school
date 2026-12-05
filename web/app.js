@@ -316,7 +316,7 @@
     const rows = [
       ["green", "All good", "CO2 under " + T.air.co2Watch + " ppm and PM2.5 under " + T.air.pm25Watch + ". Rooms under " + T.heat.watchF + "°F. Lead under " + T.water.leadActionPpb + " µg/L. Asthma at or under the " + T.stateAsthmaAverage + "% state average."],
       ["yellow", "Keep an eye on it", "CO2 " + T.air.co2Watch + "–" + (T.air.co2Severe - 1) + " ppm, or PM2.5 " + T.air.pm25Watch + "–" + T.air.pm25Severe + ". A room at or above " + T.heat.watchF + "°F. Asthma above " + T.stateAsthmaAverage + "%. A fountain that failed, or a water test older than " + T.water.staleDays + " days."],
-      ["severe", "Needs action now", T.heat.severeRoomCount + " rooms at or above " + T.heat.severeRoomF + "°F, or any room at or above " + T.heat.severeAnyF + "°F. CO2 at or above " + T.air.co2Severe + " ppm. PM2.5 at or above " + T.air.pm25Severe + ". Lead at or above " + T.water.leadActionPpb + " µg/L. Asthma at or above the " + T.asthma.severePercentile + "th percentile with an air or heat problem."],
+      ["severe", "Needs action now", T.heat.severeRoomCount + " rooms at or above " + T.heat.severeRoomF + "°F, or any room at or above " + T.heat.severeAnyF + "°F. CO2 at or above " + T.air.co2Severe + " ppm. PM2.5 at or above " + T.air.pm25Severe + ". Lead at or above " + T.water.leadActionPpb + " µg/L. Asthma at or above the " + ordinal(T.asthma.severePercentile) + " percentile with an air or heat problem."],
       ["unsure", "We're not sure. Data is missing or a sensor looks off.", "A check is not public yet, or a sensor number cannot be a real room. That is not drawn as an emergency."]
     ];
     document.getElementById("legend").innerHTML = rows.map(function (row) {
@@ -355,7 +355,7 @@
     if (s.asthma) {
       blocks.push('<div class="block"><h3>Asthma ' + (tone.asthmaSevere ? badge("warn", "Severe") : tone.asthmaWatch ? badge("watch", "Watch") : badge("", "Clear")) + " " + badge("", "Real") + "</h3>" +
         '<p class="num">' + esc(s.asthma.prev) + "%</p>" +
-        "<p>" + esc(s.asthma.pctile) + "th percentile in Massachusetts. State average 10.5%. Nurse-file enrollment about " + esc(s.asthma.enr) + ".</p>" +
+        "<p>" + esc(ordinal(s.asthma.pctile)) + " percentile in Massachusetts. State average 10.5%. Nurse-file enrollment about " + esc(s.asthma.enr) + ".</p>" +
         '<p class="note">MA DPH school-nurse file, in the MassDEP workbook updated Dec 5, 2025.</p>' +
         fb(s.id + ":asthma") + "</div>");
     } else {
@@ -650,7 +650,7 @@
       const line = level === "bad"
         ? prev + "% of students in the nurse file have asthma, and the building also has a heat or air problem."
         : prev + "% of students in the nurse file have asthma. The state average is " + T.stateAsthmaAverage + "%.";
-      const ev = "<p>" + esc(s.asthma.pctile) + "th percentile. Nurse-file enrollment about " + esc(s.asthma.enr) + ".</p><p class=\"note\">MA DPH school-nurse file, MassDEP workbook updated Dec 5, 2025.</p>";
+      const ev = "<p>" + esc(ordinal(s.asthma.pctile)) + " percentile. Nurse-file enrollment about " + esc(s.asthma.enr) + ".</p><p class=\"note\">MA DPH school-nurse file, MassDEP workbook updated Dec 5, 2025.</p>";
       cards.push({ level: level, html: cardShell(level, "Asthma", title, line, meter(place(s.asthma.prev, T.stateAsthmaAverage, 20)), flowSlot(s, "asthma"), ev) });
     } else missing.push("asthma");
     const waterGap = waterHidden(s);
@@ -801,7 +801,9 @@
   function adminCareActions(item) {
     const buttons = [];
     const status = item.status;
-    if (status !== "done") buttons.push({ act: "care-approve", request: item.id, label: "Approve priority" });
+    if (status === "sent" || status === "responded" || status === "assigned" || status === "in_progress") {
+      buttons.push({ act: "care-approve", request: item.id, label: "Approve priority" });
+    }
     if (status === "drafting" || status === "sent" || status === "responded") {
       buttons.push({ act: "care-assign", request: item.id, label: "Assign builder" });
     }
@@ -829,6 +831,9 @@
       ).join("") : "<p class=\"note\">No requests yet.</p>");
     }).catch(() => {});
   }
+  function savedQuote(id) {
+    try { return JSON.parse(sessionStorage.getItem("hs-quote-" + id) || "{}"); } catch (e) { return {}; }
+  }
   function builderQuoteBlock(job) {
     const head = "<p><strong>" + esc(job.title) + "</strong> <span class=\"note\">" + esc(job.school_name || "") + "</span> " + statusPill(job.status) + "</p>";
     if (!job.builder) {
@@ -854,9 +859,9 @@
     if (job.status === "assigned" || job.quote_status === "rejected") {
       return head +
         (job.quote_status === "rejected" ? "<p class=\"note\">The last quote was not accepted. Send another.</p>" : "") +
-        "<label class=\"note\">Amount<input id=\"quote-amount-" + esc(job.id) + "\" value=\"" + esc(job.quote_amount || "") + "\"></label>" +
-        "<label class=\"note\">Date<input id=\"quote-date-" + esc(job.id) + "\" value=\"" + esc(job.quote_date || "") + "\"></label>" +
-        "<label class=\"note\">Note<textarea id=\"quote-note-" + esc(job.id) + "\">" + esc(job.quote_note || "") + "</textarea></label>" +
+        "<label class=\"note\">Amount<input id=\"quote-amount-" + esc(job.id) + "\" value=\"" + esc(job.quote_amount || savedQuote(job.id).amount || "") + "\"></label>" +
+        "<label class=\"note\">Date<input id=\"quote-date-" + esc(job.id) + "\" value=\"" + esc(job.quote_date || savedQuote(job.id).date || "") + "\"></label>" +
+        "<label class=\"note\">Note<textarea id=\"quote-note-" + esc(job.id) + "\">" + esc(job.quote_note || savedQuote(job.id).note || "") + "</textarea></label>" +
         pilotButtons([{ act: "care-quote", request: job.id, label: "Submit quote", suggest: true }]);
     }
     return head + "<p class=\"note\">Waiting for the district to assign a builder.</p>";
@@ -872,8 +877,31 @@
   }
   function shortTime(value) {
     const date = new Date(value);
-    if (!value || Number.isNaN(date.getTime())) return value || "";
-    return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    if (!value || Number.isNaN(date.getTime())) return "";
+    const diff = Date.now() - date.getTime();
+    if (diff >= 0 && diff < 60000) return "Just now";
+    if (diff >= 0 && diff < 3600000) return Math.round(diff / 60000) + " min ago";
+    return date.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  }
+  function ordinal(value) {
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return "";
+    const mod100 = n % 100;
+    const mod10 = n % 10;
+    const suffix = mod100 >= 11 && mod100 <= 13 ? "th" : mod10 === 1 ? "st" : mod10 === 2 ? "nd" : mod10 === 3 ? "rd" : "th";
+    return n + suffix;
+  }
+  function gradeLabel(grades) {
+    const raw = String(grades || "").trim();
+    if (!raw) return "";
+    const names = { PK: "Pre-K", KG: "K", KF: "K", K0: "K0", K1: "K1", K2: "K2" };
+    for (let i = 1; i <= 12; i += 1) names[String(i).padStart(2, "0")] = String(i);
+    if (/^[A-Z0-9]{1,2}([,\-][A-Z0-9]{1,2})+$/i.test(raw)) {
+      const parts = raw.split(/[,\-]/).map((part) => names[part.toUpperCase()] || part);
+      if (parts.length === 1) return parts[0];
+      return parts[0] + " to " + parts[parts.length - 1];
+    }
+    return raw;
   }
   function messageSteps(status) {
     const order = ["draft", "sent", "replied"];
@@ -977,7 +1005,7 @@
     }
     const bits = [
       s.address ? s.address : "Street address isn't in this directory" + (s.district ? ". " + s.district : "") + ".",
-      grades ? "Grades " + grades : "Grades aren't in the 2015 building file.",
+      grades ? "Grades " + gradeLabel(grades) : "Grades aren't in the 2015 building file.",
       enrollment,
       year ? "Built " + year : "Year built isn't in the 2015 building file."
     ];
@@ -1232,12 +1260,13 @@
     if (issue && issue.suggested === "approve" && (issue.draftAction === "budget" || issue.draftAction === "assign")) {
       return approveCard(issue);
     }
-    const suggest = issue ? issue.suggested : "";
-    return pilotButtons([
-      { act: "budget", issue: issue && issue.id, label: "Approve priority and budget", suggest: suggest === "budget" },
-      { act: "assign", issue: issue && issue.id, label: "Assign a builder", suggest: suggest === "assign" },
-      { act: "learn", learn: waiting && waiting.id, label: "Approve what Kindred AI Bots learned", suggest: suggest !== "budget" && suggest !== "assign" && !!waiting }
-    ]);
+    const buttons = [];
+    if (issue && issue.status !== "done") {
+      buttons.push({ act: "budget", issue: issue.id, label: "Approve priority and budget", suggest: issue.suggested === "budget" });
+      buttons.push({ act: "assign", issue: issue.id, label: "Assign a builder", suggest: issue.suggested === "assign" });
+    }
+    if (waiting) buttons.push({ act: "learn", learn: waiting.id, label: "Approve what Kindred AI Bots learned", suggest: !issue });
+    return buttons.length ? pilotButtons(buttons) : '<p class="note">Nothing is waiting on you.</p>';
   }
   function learnedBlock() {
     const rows = LEARN || [];
@@ -1309,7 +1338,7 @@
     }
     return '<article class="verdict"><p class="verdict-line">Your business</p><p><strong>' + esc(profile.name) + "</strong></p>" +
       "<p>" + esc(profile.trades) + "</p><p class=\"note\">" + esc(profile.area) + "</p>" +
-      (profile.photo ? '<img class="job-photo" alt="" src="' + esc(profile.photo) + '">' : '<p class="note">Photo on file for the demo.</p>') +
+      (profile.photo ? '<img class="job-photo" alt="" src="' + esc(profile.photo) + '">' : '<p class="note">No photo yet.</p>') +
       pilotButtons([{ act: "edit-business", label: "Edit profile" }]) + "</article>";
   }
   function jobCard(job, openJob) {
@@ -1381,8 +1410,8 @@
   }
 
   function paintChrome() {
-    document.getElementById("region-boston").setAttribute("aria-pressed", String(state.region === "boston"));
-    document.getElementById("region-ma").setAttribute("aria-pressed", String(state.region === "ma"));
+    document.getElementById("region-boston").setAttribute("aria-selected", String(state.region === "boston"));
+    document.getElementById("region-ma").setAttribute("aria-selected", String(state.region === "ma"));
     ["parent", "school", "admin", "builder"].forEach((mode) => {
       const btn = document.getElementById("mode-" + mode);
       if (btn) btn.setAttribute("aria-pressed", String(state.mode === mode));
@@ -1429,7 +1458,7 @@
     const el = document.getElementById("disclaimer");
     if (!el) return;
     el.textContent = state.mode === "admin"
-      ? "Public readings, plus a few simulated files labeled as such. Not BPS policy. Not medical advice. A child’s asthma note stays on this device."
+      ? "Public readings, plus a few sample files labeled as such. Not BPS policy. Not medical advice. A child’s asthma note stays on this device."
       : "Public readings. Not medical advice. Your child’s asthma note stays on this device.";
   }
 
@@ -1440,6 +1469,11 @@
     renderRank();
   }
 
+  function rememberPlace() {
+    const school = state.selected ? "school=" + encodeURIComponent(state.selected) : "";
+    const next = "#" + [school, "role=" + encodeURIComponent(state.mode || "parent")].filter(Boolean).join("&");
+    if (location.hash !== next) history.replaceState(null, "", next);
+  }
   function open(id) {
     const s = byId(id);
     if (!s) return;
@@ -1451,6 +1485,7 @@
     MapStyle.flyTo(s.lat, s.lon);
     renderPanel();
     renderRank();
+    rememberPlace();
   }
 
   function loadLearned() {
@@ -1499,6 +1534,7 @@
     if (dlg && dlg.open) dlg.close();
     paintChrome();
     redraw();
+    rememberPlace();
     if ((mode === "parent" || mode === "school") && !(scopeIds() || []).length) openSchools();
     else fitScope();
   }
@@ -1559,17 +1595,31 @@
   }
   const whoDlg = document.getElementById("who");
   if (whoDlg) {
+    whoDlg.addEventListener("cancel", (event) => {
+      if (!hadSavedRole) event.preventDefault();
+    });
     whoDlg.addEventListener("close", () => {
       document.body.classList.remove("who-open");
-      if (!rolePicked) pickRole("parent");
     });
     whoDlg.addEventListener("click", (ev) => {
-      if (ev.target === whoDlg) whoDlg.close();
+      if (ev.target === whoDlg && hadSavedRole) whoDlg.close();
     });
   }
   document.body.addEventListener("click", (event) => {
     const t = event.target.closest("button");
     if (!t) return;
+    if (t.dataset.act) {
+      t.disabled = true;
+      t.setAttribute("aria-busy", "true");
+      state.busyButton = t;
+      setTimeout(() => {
+        if (!state.holdButton && state.busyButton === t) {
+          t.disabled = false;
+          t.removeAttribute("aria-busy");
+          state.busyButton = null;
+        }
+      }, 0);
+    }
     if (t.dataset.car || t.dataset.dot != null) {
       const scroller = document.getElementById("issue-carousel");
       if (!scroller || !scroller.firstElementChild) return;
@@ -1810,6 +1860,7 @@
   });
 
   function api(path, body) {
+    state.holdButton = true;
     return fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1821,7 +1872,20 @@
         if (typeof parsed.detail === "string") msg = friendlyError(parsed.detail);
       } catch (e) { /* keep the friendly line */ }
       return Promise.reject(new Error(msg));
-    }));
+    })).catch((err) => {
+      const text = String((err && err.message) || "");
+      if (/failed to fetch|network|load failed|aborted/i.test(text)) {
+        return Promise.reject(new Error("You're offline or the network is slow. Try again in a moment."));
+      }
+      return Promise.reject(err);
+    }).finally(() => {
+      state.holdButton = false;
+      if (state.busyButton) {
+        state.busyButton.disabled = false;
+        state.busyButton.removeAttribute("aria-busy");
+        state.busyButton = null;
+      }
+    });
   }
   function refreshRepairs() {
     return fetch("/api/repair-requests").then((r) => r.ok ? r.json() : { requests: [] }).then((data) => {
@@ -1982,6 +2046,19 @@
       const note = ((document.getElementById("quote-note-" + id) || {}).value) || "";
       const amount = ((document.getElementById("quote-amount-" + id) || {}).value) || "";
       const date = ((document.getElementById("quote-date-" + id) || {}).value) || "";
+      if (act === "care-quote") {
+        if (amount && !(Number(amount.replace(/[$,]/g, "")) > 0)) {
+          state.banner = "Enter the quote as a number, like 1200.";
+          renderPanel();
+          return;
+        }
+        if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          state.banner = "Use a date like 2026-12-20.";
+          renderPanel();
+          return;
+        }
+        try { sessionStorage.setItem("hs-quote-" + id, JSON.stringify({ amount: amount, date: date, note: note })); } catch (e) { /* private mode */ }
+      }
       const path = act === "care-quote" ? "quote" : act === "care-progress" ? "progress" : "done";
       api("/api/care/" + id + "/" + path, { role: "builder", note: note, amount: amount, date: date }).then(() => refreshCare()).catch((err) => { state.banner = err.message; renderPanel(); refreshCare(); });
       return;
@@ -2142,13 +2219,17 @@
     LIFE = pair[2] || LIFE;
     REPAIRS = (pair[3] && pair[3].requests) || [];
     CARE = (pair[4] && pair[4].requests) || [];
-    const asked = new URLSearchParams(location.search).get("role");
+    const place = new URLSearchParams((location.hash || "").replace(/^#/, ""));
+    const hashRole = place.get("role");
+    const asked = new URLSearchParams(location.search).get("role") || hashRole;
     if (asked === "parent" || asked === "school" || asked === "builder" || asked === "admin") {
       state.mode = asked;
       hadSavedRole = true;
       try { localStorage.setItem("hs-role", asked); } catch (e) { /* private mode */ }
     }
     bootMap();
+    const hashSchool = place.get("school");
+    if (hashSchool && byId(hashSchool)) open(hashSchool);
     loadLearned();
     refreshCare();
     setInterval(refreshCare, 4000);
