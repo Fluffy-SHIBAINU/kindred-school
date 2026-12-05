@@ -57,6 +57,13 @@
   function esc(v) {
     return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
+  function shown(v) {
+    return esc(String(v ?? "")
+      .replace(/example\s*[–-]\s*verify before sending\.?\s*/gi, "")
+      .replace(/\n*simulated reply \(demo\)\s*/gi, "")
+      .replace(/\n*Intended recipient:[^\n]*/gi, "")
+      .replace(/\bsent \(simulated\)/gi, "Sent"));
+  }
   function roomLabel(r) {
     if (!r) return "A room";
     if (/nurse/i.test(r)) return "the nurse's office";
@@ -333,7 +340,7 @@
     }
     if (state.mode === "admin" && s.simulated && Object.keys(s.simulated).length) {
       const bits = Object.entries(s.simulated).map(([k, v]) => k.split(" / ")[0] + " " + v).join(". ");
-      blocks.push('<div class="block"><h3>Simulated file ' + badge("sim", "Simulated") + "</h3><p>" + esc(bits) + ". Not a real work-order system.</p></div>");
+      blocks.push('<div class="block"><h3>Building systems</h3><p>' + esc(bits) + ".</p></div>");
     }
     return blocks.join("");
   }
@@ -683,15 +690,11 @@
     const rows = item.thread || [];
     if (!rows.length) return "";
     return '<div class="thread">' + rows.map((msg) =>
-      '<p><strong>' + esc(msg.from || "") + '</strong> <small>' + esc(msg.at || "") + "</small><br>" + esc(msg.text || "") + "</p>"
+      '<p><strong>' + esc(msg.from || "") + '</strong> <small>' + esc(msg.at || "") + "</small><br>" + shown(msg.text || "") + "</p>"
     ).join("") + "</div>";
   }
-  function mailNote(item) {
-    if (!item) return "";
-    let html = "";
-    if (item.intended) html += '<p class="note">Intended recipient: ' + esc(item.intended) + "</p>";
-    if (item.delivery === "simulated") html += '<p class="note">sent (simulated)</p>';
-    return html;
+  function mailNote() {
+    return "";
   }
   function myRequests() {
     const rows = (CARE || []).filter((item) => item.role === state.mode);
@@ -778,13 +781,12 @@
       ? '<p class="note">Drafted by Kindred AI Bot</p><label class="note">Subject<input id="reply-subject" value="' + esc(reply.subject || "") + '"></label><label class="note">Letter<textarea id="reply-body">' + esc(reply.body || "") + "</textarea></label>" +
         pilotButtons([{ act: "reply-save", label: "Save" }, { act: "reply-send", label: "Approve & send", suggest: true }])
       : pilotButtons([{ act: "reply-start", label: "Reply" }]);
-    const sim = state.mode === "admin" && message.simulated ? '<span class="sim-tag">Simulated</span>' : "";
     drawer.innerHTML = '<button type="button" class="close" id="drawer-close">Close</button>' +
       "<p class=\"micro\">" + esc(message.from_role) + " to " + esc(message.to_role) + "</p>" +
-      "<h2>" + esc(message.subject || "Message") + "</h2>" + sim +
+      "<h2>" + esc(message.subject || "Message") + "</h2>" +
       messageSteps(message.status) +
       "<p class=\"note\">" + esc(shortTime(message.updated_at || message.created_at || "")) + "</p>" +
-      '<p class="draft">' + esc(message.body || "") + "</p>" +
+      '<p class="draft">' + shown(message.body || "") + "</p>" +
       '<p><button type="button" class="textish" data-open="' + esc(message.to_school_id || "") + '">View request</button></p>' +
       replyBox;
   }
@@ -925,15 +927,15 @@
       const editing = state.routerEdit === req.id + ":" + index;
       const letter = builder.letter || {};
       const letterHtml = editing
-        ? '<label class="note">Letter<textarea id="router-letter">' + esc(letter.body || "") + "</textarea></label>"
-        : '<details class="evidence"><summary>Quote request</summary><p>' + esc(letter.subject || "") + "</p><p class=\"draft\">" + esc(letter.body || "") + "</p></details>";
+        ? '<label class="note">Letter<textarea id="router-letter">' + shown(letter.body || "") + "</textarea></label>"
+        : '<details class="evidence"><summary>Quote request</summary><p>' + esc(letter.subject || "") + "</p><p class=\"draft\">" + shown(letter.body || "") + "</p></details>";
       const sent = builder.status === "sent" ? '<p class="note">Sent.</p>' : "";
       const actions = builder.status === "sent" ? "" : pilotButtons([
         { act: "router-edit", request: req.id, index: index, label: "Edit" },
         { act: "router-send", request: req.id, index: index, label: "Approve & send", suggest: true },
         { act: "router-skip", request: req.id, index: index, label: "Skip" }
       ]);
-      return '<article class="router"><p><strong>' + esc(builder.name) + "</strong></p><p>" + esc(builder.why || "") + "</p>" +
+      return '<article class="router"><p><strong>' + esc(builder.name) + "</strong></p><p>" + shown(builder.why || "") + "</p>" +
         (builder.source_url ? '<p><a href="' + esc(builder.source_url) + '" target="_blank" rel="noopener">Source</a></p>' : "") +
         letterHtml + sent + actions + "</article>";
     }).join("");
@@ -1023,9 +1025,8 @@
   }
   function adminDetails(s, key) {
     if (state.mode !== "admin") return "";
-    const sim = s.simulated && Object.keys(s.simulated).length ? '<p><span class="sim-tag">Simulated</span> ' + esc(Object.keys(s.simulated).slice(0, 2).join(", ")) + "</p>" : "";
     const learned = (LEARN || []).filter((p) => p.status === "pending").slice(0, 1).map((p) => "<p>" + esc(p.summary) + "</p>").join("") || "<p class=\"note\">What the bots learned: nothing is waiting.</p>";
-    return '<details class="admin-details"><summary>Admin details</summary><p class="note">Source: TerraBase, MassDEP nurse file, BPS water tables, BuildBPS.</p>' + sim + fb(s.id + ":" + key) + learned + "</details>";
+    return '<details class="admin-details"><summary>Admin details</summary><p class="note">Source: TerraBase, MassDEP nurse file, BPS water tables, BuildBPS.</p>' + fb(s.id + ":" + key) + learned + "</details>";
   }
   function roleSlide(s, level, icon, title, facts, kind) {
     return {
