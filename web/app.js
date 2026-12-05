@@ -403,12 +403,18 @@
     fetch("/api/learn").then((r) => r.json()).then((data) => {
       const rows = data.proposals || [];
       if (!rows.length) {
-        el.innerHTML = "<p>No change yet. Mark heat or air Wrong twice and a new line will wait here for approval.</p>";
+        el.innerHTML = data.bot
+          ? "<p>Nothing proposed yet.</p>"
+          : "<p>Nothing proposed yet. Two Wrong marks on heat or air will suggest a line.</p>";
         return;
       }
       el.innerHTML = rows.slice(0, 3).map((p) =>
-        "<p><strong>" + esc(p.summary) + "</strong></p><p class=\"note\">" + esc(p.reason || "") + "</p>" +
-        (p.status === "pending" ? '<button type="button" class="dark" data-learn="' + p.id + '">Approve</button>' : '<p class="note">' + esc(p.status) + "</p>")
+        "<p><strong>" + esc(p.summary) + "</strong></p>" +
+        (p.detail ? "<p>" + esc(p.detail) + "</p>" : "") +
+        (p.reason ? "<p class=\"note\">" + esc(p.reason) + "</p>" : "") +
+        (p.status === "pending"
+          ? '<div class="actions"><button type="button" class="dark" data-learn="' + p.id + '">Approve</button><button type="button" class="light" data-reject="' + p.id + '">Reject</button></div>'
+          : '<p class="note">' + esc(p.status) + "</p>")
       ).join("");
     }).catch(() => { el.textContent = "The learning log is not reachable."; });
   }
@@ -525,6 +531,11 @@
         redraw();
         loadLearned();
         log("Rule approved. The map was scored again.");
+      }).catch((err) => log(err.message));
+    } else if (t.dataset.reject) {
+      api("/api/learn/" + t.dataset.reject + "/reject", {}).then(() => {
+        loadLearned();
+        log("Proposal rejected. The lines stay as they are.");
       }).catch((err) => log(err.message));
     }
   });
