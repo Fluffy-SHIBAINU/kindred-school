@@ -45,7 +45,26 @@ flowchart LR
 
 Approve writes a row in `data/healthy.sqlite` and marks the draft sent. Email and text are not sent. A child’s asthma note stays in the browser.
 
-Mark heat or air **Wrong** twice and the learning bot proposes a looser line. Two **Needs edit** marks propose a new closing sentence. The proposal sits in **What the bots learned** until a person approves it. Approval rewrites `thresholds.json` and the map is scored again.
+With no Grok Bot configured, the site still learns on its own. Mark heat or air **Wrong** twice and it proposes a looser line. Two **Needs edit** marks propose a new closing sentence. The proposal sits in **What the bots learned** until a person approves it. Approval rewrites `thresholds.json` and the map is scored again. Reject leaves the lines alone.
+
+## Grok Bot learning loop
+
+Feedback goes to an external Grok Bot. The bot proposes a change. A person approves it, and the map is scored again. The in-app learner above is only the fallback, used when `BOT_TOKEN` is not set. When the token is set, **What the bots learned** shows Grok Bot proposals first.
+
+```mermaid
+flowchart LR
+  site[Site] --> webhook[Webhook]
+  webhook --> grok[Grok Bot]
+  grok --> proposal[Proposal API]
+  proposal --> human[Human approve]
+  human --> rescore[Rescoring]
+```
+
+Each Correct, Wrong, Needs edit, or Missing evidence mark is saved, then posted in the background to `BOT_WEBHOOK_URL` when that variable is set. The request sends the header `X-Bot-Secret` with the value of `BOT_WEBHOOK_SECRET`, waits at most 5 seconds, and a failure is only written to the log. The bot can also poll `GET /api/bot/feedback?since=<iso>`.
+
+The bot sends a proposal to `POST /api/bot/proposals`. Both of those routes require `Authorization: Bearer` and `BOT_TOKEN`. A missing or wrong token is 401. The proposal lands in the same list as the fallback learner, labeled **Proposed by Grok Bot** plus the bot's name, with the reason underneath. Approve writes `thresholds.json` and scores the map again. Reject does not.
+
+`BOT_WEBHOOK_URL` is the bot's inbound hook. `BOT_WEBHOOK_SECRET` is the shared secret on that hook. `BOT_TOKEN` is the bearer token the bot uses to call this site, and the switch that turns the fallback learner off.
 
 ## Real and simulated
 
