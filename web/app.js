@@ -449,7 +449,10 @@
     "Inspect and draft a quote": "draft-quote",
     "Mark done and add a photo": "done-with-photo",
     "Mark done with a photo and a new reading": "done-with-photo",
-    "Request a re-check": "request-recheck"
+    "Request a re-check": "request-recheck",
+    "Respond to parent": "tell-parents",
+    "Request repair/quote": "repair-request",
+    "Update status": "mark-fixed"
   };
   const ICON_BY_ACT = {
     alert: "alert-me", ask: "ask-school-fix", write: "ask-school-fix", fix: "ask-school-fix",
@@ -627,12 +630,15 @@
     cards.sort((a, b) => rank[a.level] - rank[b.level]);
     return { cards: issueCarousel(cards), missing: missing };
   }
-  function issueCarousel(cards) {
+  function issueCarousel(cards, head) {
     if (!cards.length) return "";
     const need = cards.filter((c) => c.level === "bad").length;
     const count = need === 1 ? "1 issue needs action" : need + " issues need action";
     const dots = cards.map((_, i) => '<button type="button" class="dot" data-dot="' + i + '" aria-label="Card ' + (i + 1) + '"></button>').join("");
-    return '<div class="carousel-head"><button type="button" data-car="prev" aria-label="Previous card">‹</button><p>' + count + '</p><button type="button" data-car="next" aria-label="Next card">›</button></div>' +
+    const label = head
+      ? '<span class="car-name">' + esc(head.name) + "</span>" + head.pill
+      : "<p>" + count + "</p>";
+    return '<div class="carousel-head"><button type="button" data-car="prev" aria-label="Previous card">‹</button><div class="car-title">' + label + '</div><button type="button" data-car="next" aria-label="Next card">›</button></div>' +
       '<div class="carousel" id="issue-carousel" tabindex="0">' + cards.map((c) => c.html).join("") + "</div>" +
       '<div class="dots" role="tablist">' + dots + "</div>";
   }
@@ -992,25 +998,100 @@
       { act: "fixed", issue: issue.id, label: "Mark fixed", suggest: issue.suggested === "fixed" }
     ]);
   }
+  function verdictPill(s) {
+    const tone = tierOf(s);
+    const cls = tone.tier === "severe" ? "pill-in_progress" : tone.tier === "yellow" ? "pill-sent" : "pill-done";
+    return '<span class="pill ' + cls + '">' + esc(plainStatus(s).label) + "</span>";
+  }
+  function repairFor(kind) {
+    return {
+      heat: { type: "cooling_repair", trade: "HVAC/cooling", issue: "Classroom heat" },
+      air: { type: "ventilation_fix", trade: "HVAC/ventilation & air balancing", issue: "Classroom air" },
+      asthma: { type: "asthma_triggers", trade: "IAQ / pest / mold remediation", issue: "Asthma triggers" },
+      water: { type: "water_fix", trade: "plumbing / certified lab", issue: "Drinking water" },
+      check: { type: "reinspection", trade: "mechanical/IAQ inspector or test & balance firm", issue: "Ventilation inspection" }
+    }[kind];
+  }
+  function slideActions(s, kind) {
+    const card = "role-" + kind;
+    if (state.flow && state.flow.card === card && state.flow.school === s.id) return flowSlot(s, card);
+    const repair = repairFor(kind);
+    const issue = issuesFor(s.id)[0];
+    return pilotButtons([
+      { act: "flow-start", kind: "tell", card: card, school: s.id, label: "Respond to parent", suggest: true },
+      { act: "router", school: s.id, type: repair.type, trade: repair.trade, topic: repair.issue + " at " + s.name, label: "Request repair/quote" },
+      { act: issue ? "fixed" : "tell", issue: issue && issue.id, school: s.id, topic: "Update the status for " + s.name + ".", label: "Update status" }
+    ]);
+  }
+  function adminDetails(s, key) {
+    if (state.mode !== "admin") return "";
+    const sim = s.simulated && Object.keys(s.simulated).length ? '<p><span class="sim-tag">Simulated</span> ' + esc(Object.keys(s.simulated).slice(0, 2).join(", ")) + "</p>" : "";
+    const learned = (LEARN || []).filter((p) => p.status === "pending").slice(0, 1).map((p) => "<p>" + esc(p.summary) + "</p>").join("") || "<p class=\"note\">What the bots learned: nothing is waiting.</p>";
+    return '<details class="admin-details"><summary>Admin details</summary><p class="note">Source: TerraBase, MassDEP nurse file, BPS water tables, BuildBPS.</p>' + sim + fb(s.id + ":" + key) + learned + "</details>";
+  }
+  function roleSlide(s, level, icon, title, facts, kind) {
+    return {
+      level: level,
+      html: '<article class="verdict ' + level + '"><p class="verdict-line"><span class="vic" aria-hidden="true">' + icon + "</span>" + esc(title) + "</p>" +
+        facts + slideActions(s, kind) + adminDetails(s, kind) + "</article>"
+    };
+  }
+  function requestsSlide(s) {
+    const ids = [s.id].concat((s.buildings || []).map((b) => b.id));
+    const care = (CARE || []).filter((item) => ids.indexOf(item.school_code) >= 0);
+    const repairs = repairsFor(s.id);
+    const n = care.length + repairs.length;
+    const rows = care.slice(0, 4).map((item) => "<p><strong>" + esc(item.title) + "</strong> " + statusPill(item.status) + "</p>").join("") +
+      repairs.slice(0, 3).map((item) => "<p><strong>" + esc(requestTitle(item.request_type) || item.issue) + "</strong> <span class=\"note\">" + esc(item.status) + "</span></p>").join("");
+    return { level: "watch", html: '<article class="verdict"><p class="verdict-line">Requests (' + n + ")</p>" + (rows || '<p class="note">No requests yet.</p>') + "</article>" };
+  }
+  function roleCarousel(s) {
+    const tone = tierOf(s);
+    const slides = [];
+    if (s.heat && (s.heat.tempHigh != null || s.heat.tempMed != null)) {
+      const level = tone.heatSevere ? "bad" : tone.heatWatch ? "watch" : "good";
+      const high = rnd(classTemp(s));
+      const title = level === "bad" ? "Too hot in class today" : level === "watch" ? "Keep an eye on the heat" : "Temperature is good today";
+      const facts = "<p>" + (level === "good" ? "Classrooms stayed around " + rnd(s.heat.tempMed) + "°F." : "Some classrooms hit " + high + "°F. Above " + T.heat.watchF + "°F is too hot.") + "</p>";
+      slides.push(roleSlide(s, level, "Heat", title, facts, "heat"));
+    }
+    if (s.air && (s.air.co2Med != null || s.air.co2High != null)) {
+      const level = tone.airSevere ? "bad" : tone.airWatch ? "watch" : "good";
+      const title = level === "good" ? "Air is good today" : level === "watch" ? "Keep an eye on the air" : "Air needs action";
+      const facts = "<p>Classroom air is " + rnd(s.air.co2Med || s.air.co2High) + " ppm. Stuffy starts at " + T.air.co2Watch + ".</p>";
+      slides.push(roleSlide(s, level, "Air", title, facts, "air"));
+    }
+    if (s.asthma && s.asthma.prev != null) {
+      const level = tone.asthmaSevere ? "bad" : tone.asthmaWatch ? "watch" : "good";
+      const title = level === "good" ? "Asthma looks usual" : level === "watch" ? "Keep an eye on asthma" : "Asthma needs action";
+      const facts = "<p>" + rnd(s.asthma.prev) + "% of students in the nurse file have asthma. The state average is " + T.stateAsthmaAverage + "%.</p>";
+      slides.push(roleSlide(s, level, "Asthma", title, facts, "asthma"));
+    }
+    if (s.water) {
+      const hidden = waterHidden(s);
+      const level = hidden ? "watch" : tone.waterSevere ? "bad" : tone.waterWatch ? "watch" : "good";
+      const title = hidden ? "Water is not public yet" : level === "bad" ? "Water needs action" : level === "watch" ? "Keep an eye on the water" : "Water is good today";
+      const facts = "<p>" + (hidden ? "The fountain table is not in the public file." : "The highest lead we have is " + (s.water.leadPpb == null ? "not listed" : rnd(s.water.leadPpb) + " µg/L") + ".") + "</p>";
+      slides.push(roleSlide(s, level, "Water", title, facts, "water"));
+    }
+    if (s.buildbps) {
+      const facts = "<p>Last visit was 2015. Ventilation was " + esc(s.buildbps.vent || "not rated") + ".</p>";
+      slides.push(roleSlide(s, "watch", "Check", "This hasn't been checked since 2015", facts, "check"));
+    }
+    const rank = { bad: 0, watch: 1, good: 2 };
+    slides.sort((a, b) => rank[a.level] - rank[b.level]);
+    slides.push(requestsSlide(s));
+    return issueCarousel(slides, { name: s.name, pill: verdictPill(s) });
+  }
+  function rolePanel(micro, s, citywide) {
+    return '<button type="button" class="close" id="panel-close">Close</button><p class="micro">' + esc(micro) +
+      (citywide ? ' <button type="button" class="textish" data-act="citywide">All schools</button>' : "") + "</p>" +
+      (state.banner ? '<p class="note">' + esc(state.banner) + "</p>" : "") + roleCarousel(s);
+  }
   function schoolPanel() {
     const s = byId(state.selected || state.mySchool || LIFE.demoSchoolId);
     if (!s) return "";
-    const rows = issuesFor(s.id);
-    const issue = rows[0];
-    const sensor = plainStatus(s);
-    const save = state.mySchool === s.id
-      ? ""
-      : '<p><button type="button" class="textish" data-act="save-school">Use this as my school</button></p>';
-    const list = rows.length > 1
-      ? '<ol class="plain-list">' + rows.map((item) => "<li>" + esc(item.title) + "</li>").join("") + "</ol>"
-      : "";
-    return panelShell(
-      "School Admin",
-      s.name,
-      issue && issue.suggested === "approve" ? "Ready for you" : (issue ? issue.statusLine : sensor.label),
-      issue ? issue.title : sensor.why,
-      save + (s.buildbps ? "" : schoolWorkCard(s)) + list + routerBlock(s, issue && issue.suggested === "repair" ? issueRequestType(issue) : "") + staleBlock(s) + (issue ? schoolButtons(issue) : "") + myRequests() + evidenceBlock(s)
-    );
+    return rolePanel("School Admin", s, false);
   }
   function adminButtons(issue) {
     const waiting = (LEARN || []).find((p) => p.status === "pending");
@@ -1048,16 +1129,15 @@
     const reqs = requests.length
       ? requests.slice(0, 5).map((item) => "<p><strong>" + esc(item.schoolName) + "</strong><br>" + esc(item.statusLine) + "</p>").join("")
       : "<p>No open request yet.</p>";
-    const pickedNote = picked ? '<p><button type="button" class="textish" data-act="citywide">All schools</button></p>' + evidenceBlock(picked) : "";
+    if (picked) return rolePanel("District Admin", picked, true);
     return panelShell(
       "District Admin",
-      picked ? picked.name : "Citywide",
-      picked ? plainStatus(picked).label : (requests.length ? "Open requests are waiting" : "Nothing is waiting on you"),
-      picked ? plainStatus(picked).why : (focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first."),
-      pickedNote + adminButtons(focus) + learnedBlock() + routerBlock(byId((picked && picked.id) || (focus && focus.schoolId) || state.selected), focus && focus.suggested === "repair" ? issueRequestType(focus) : "") + staleBlock(byId((picked && picked.id) || (focus && focus.schoolId) || state.selected)) +
+      "Citywide",
+      requests.length ? "Open requests are waiting" : "Nothing is waiting on you",
+      focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first.",
+      adminButtons(focus) + learnedBlock() +
       '<div class="block"><h3>Top 10 riskiest schools</h3>' + list + "</div>" +
-      '<div class="block"><h3>Oldest open requests</h3>' + reqs + "</div>" +
-      evidenceBlock(focus && byId(focus.schoolId))
+      '<div class="block"><h3>Oldest open requests</h3>' + reqs + "</div>"
     );
   }
   function builderButtons(issue) {
