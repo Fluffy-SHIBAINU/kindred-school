@@ -227,7 +227,16 @@ button { cursor: pointer; }
 .note { font-size: 13px; color: var(--muted); }
 .status-line { font-size: 22px; letter-spacing: -0.04em; margin: 8px 0 4px; }
 .pilot-actions { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
-.pilot-actions button { width: 100%; min-height: 46px; border-radius: 10px; text-transform: none; letter-spacing: 0; font-size: 16px; }
+.pilot-actions button { width: 100%; min-height: 46px; border-radius: 10px; text-transform: none; letter-spacing: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; text-align: left; }
+.act-ico { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; font-size: 18px; }
+.carousel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.carousel-head p { margin: 0; font-size: 14px; }
+.carousel-head button { width: 36px; min-height: 36px; border-radius: 999px; }
+.carousel { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; padding-bottom: 6px; }
+.carousel .verdict { flex: 0 0 calc(100% - 32px); scroll-snap-align: start; border: 1px solid #111; border-radius: 12px; padding: 12px; box-sizing: border-box; }
+.dots { display: flex; gap: 6px; justify-content: center; margin: 6px 0 8px; }
+.dot { width: 8px; height: 8px; min-height: 8px; padding: 0; border-radius: 99px; border: 1px solid #111; background: transparent; }
+.dot[aria-current="true"] { background: #111; }
 .evidence { margin-top: 8px; }
 .evidence summary { cursor: pointer; }
 .draft { white-space: pre-wrap; margin: 8px 0; }

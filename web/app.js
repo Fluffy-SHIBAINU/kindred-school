@@ -385,6 +385,15 @@
     const live = ["assigned", "quote_draft", "quote_ok", "done_draft", "done", "recheck_draft", "recheck", "resolve_draft", "resolved", "notice_draft"];
     return (LIFE.issues || []).filter((item) => item.builder && live.indexOf(item.status) >= 0);
   }
+  const ACTION_ICONS = {
+    alert: "🔔", ask: "💬", write: "✉️", fix: "🛠️", records: "📄", committee: "🏛️",
+    router: "📋", tell: "📣", budget: "✅", assign: "👷", quote: "📝", done: "📷",
+    recheck: "🔄", learn: "📘", approve: "✓", "approve-draft": "✓", "router-edit": "✏️",
+    "router-send": "📤", "router-skip": "⏭️"
+  };
+  function actionIcon(id) {
+    return '<span class="act-ico" data-icon="' + esc(id || "note") + '" aria-hidden="true">' + (ACTION_ICONS[id] || "•") + "</span>";
+  }
   function pilotButtons(buttons) {
     return '<div class="pilot-actions">' + buttons.map((b) =>
       '<button type="button" class="' + (b.suggest ? "dark" : "light") + '" data-act="' + esc(b.act) + '"' +
@@ -396,7 +405,7 @@
       (b.index != null ? ' data-index="' + esc(b.index) + '"' : "") +
       (b.type ? ' data-type="' + esc(b.type) + '"' : "") +
       (b.trade ? ' data-trade="' + esc(b.trade) + '"' : "") +
-      ">" + esc(b.label) + "</button>"
+      ">" + actionIcon(b.act) + "<span>" + esc(b.label) + "</span></button>"
     ).join("") + "</div>";
   }
   function evidenceBlock(s) {
@@ -495,7 +504,7 @@
         "<p>" + esc(s.air.co2N) + " fresh sensors. PM2.5 median " + esc(s.air.pmMed) + ".</p>" +
         (s.air.fault ? "<p>A sensor in " + esc(roomLabel(s.air.fault.room)) + " read " + esc(s.air.fault.val) + " ppm. That number is not the room reading.</p>" : "") +
         "<p class=\"note\">TerraBase, about 10:09 AM ET on Dec 5, 2026. Moderate starts at " + T.air.co2Watch + " ppm.</p>";
-      cards.push(cardShell(level, "Air", title, line, meter(place(s.air.co2High || s.air.co2Med, T.air.co2Watch, T.air.co2Severe)), verdictButtons(level, "Classroom air at " + s.name), ev));
+      cards.push({ level: level, html: cardShell(level, "Air", title, line, meter(place(s.air.co2High || s.air.co2Med, T.air.co2Watch, T.air.co2Severe)), verdictButtons(level, "Classroom air at " + s.name), ev) });
     } else if (s.region !== "ma") missing.push("classroom air");
     if (s.heat && (s.heat.tempHigh != null || s.heat.tempMed != null)) {
       const level = tone.heatSevere ? "bad" : tone.heatWatch ? "watch" : "good";
@@ -506,7 +515,7 @@
         : "Some classrooms hit " + high + "°F. Above " + T.heat.watchF + "°F is too hot to learn well.";
       const rooms = (s.heat.hotRooms || []).map((r) => esc(roomLabel(r[0])) + " " + r[1] + "°F").join(" · ");
       const ev = "<p>" + (rooms || "No room was over the line.") + "</p><p class=\"note\">78°F is the line for High. Council list: 2025 docket 0149.</p>";
-      cards.push(cardShell(level, "Heat", title, line, meter(place(classTemp(s), T.heat.watchF, T.heat.severeRoomF)), verdictButtons(level, "Classroom temperature at " + s.name), ev));
+      cards.push({ level: level, html: cardShell(level, "Heat", title, line, meter(place(classTemp(s), T.heat.watchF, T.heat.severeRoomF)), verdictButtons(level, "Classroom temperature at " + s.name), ev) });
     } else missing.push("temperature");
     if (s.asthma && s.asthma.prev != null) {
       const level = tone.asthmaSevere ? "bad" : tone.asthmaWatch ? "watch" : "good";
@@ -516,7 +525,7 @@
         ? prev + "% of students in the nurse file have asthma, and the building also has a heat or air problem."
         : prev + "% of students in the nurse file have asthma. The state average is " + T.stateAsthmaAverage + "%.";
       const ev = "<p>" + esc(s.asthma.pctile) + "th percentile. Nurse-file enrollment about " + esc(s.asthma.enr) + ".</p><p class=\"note\">MA DPH school-nurse file, MassDEP workbook updated Dec 5, 2025.</p>";
-      cards.push(cardShell(level, "Asthma", title, line, meter(place(s.asthma.prev, T.stateAsthmaAverage, 20)), verdictButtons(level, "Asthma at " + s.name), ev));
+      cards.push({ level: level, html: cardShell(level, "Asthma", title, line, meter(place(s.asthma.prev, T.stateAsthmaAverage, 20)), verdictButtons(level, "Asthma at " + s.name), ev) });
     } else missing.push("asthma");
     const waterGap = waterHidden(s);
     if (!waterGap && s.water) {
@@ -529,7 +538,7 @@
           ? "Lead is " + rnd(lead) + " µg/L. The action level is " + T.water.leadActionPpb + "."
           : "The highest lead we have is " + lead + " µg/L, under the " + T.water.leadActionPpb + " µg/L action level.";
       const ev = "<p>" + esc(s.water.text || "") + "</p>" + (s.water.date ? "<p class=\"note\">Sampled " + esc(s.water.date) + ".</p>" : "");
-      cards.push(cardShell(level, "Water", title, line, meter(place(lead || 0, T.water.leadActionPpb, T.water.leadActionPpb)), verdictButtons(level, "Drinking water at " + s.name), ev));
+      cards.push({ level: level, html: cardShell(level, "Water", title, line, meter(place(lead || 0, T.water.leadActionPpb, T.water.leadActionPpb)), verdictButtons(level, "Drinking water at " + s.name), ev) });
     } else if (s.water || s.region === "boston") missing.push("water");
     if (s.buildbps) {
       const title = "Keep an eye on it: this hasn't been checked since 2015.";
@@ -539,10 +548,21 @@
         { act: "records", topic: "Public records request for the latest ventilation and HVAC report at " + s.name + ", and the work done since 2015.", label: "Request the records" },
         { act: "committee", topic: "A two-minute public comment: ventilation at " + s.name + " has not been checked since 2015.", label: "Take it to the School Committee" }
       ]);
-      cards.push(cardShell("watch", "Check", title, line, meter(70), buttons, "<p>BuildBPS visit, 2015. Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ".</p>"));
+      cards.push({ level: "watch", html: cardShell("watch", "Check", title, line, meter(70), buttons, "<p>BuildBPS visit, 2015. Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ".</p>") });
     }
     if (s.simulated && Object.keys(s.simulated).length) missing.push("building systems");
-    return { cards: cards.join(""), missing: missing };
+    const rank = { bad: 0, watch: 1, good: 2 };
+    cards.sort((a, b) => rank[a.level] - rank[b.level]);
+    return { cards: issueCarousel(cards), missing: missing };
+  }
+  function issueCarousel(cards) {
+    if (!cards.length) return "";
+    const need = cards.filter((c) => c.level === "bad").length;
+    const count = need === 1 ? "1 issue needs action" : need + " issues need action";
+    const dots = cards.map((_, i) => '<button type="button" class="dot" data-dot="' + i + '" aria-label="Card ' + (i + 1) + '"></button>').join("");
+    return '<div class="carousel-head"><button type="button" data-car="prev" aria-label="Previous card">‹</button><p>' + count + '</p><button type="button" data-car="next" aria-label="Next card">›</button></div>' +
+      '<div class="carousel" id="issue-carousel" tabindex="0">' + cards.map((c) => c.html).join("") + "</div>" +
+      '<div class="dots" role="tablist">' + dots + "</div>";
   }
   function parentSuggestion(s) {
     const tone = tierOf(s);
@@ -805,6 +825,29 @@
     if (!html) { el.hidden = true; return; }
     el.hidden = false;
     el.innerHTML = html;
+    bindCarousel();
+  }
+  function bindCarousel() {
+    const scroller = document.getElementById("issue-carousel");
+    if (!scroller) return;
+    const sync = () => {
+      const card = scroller.firstElementChild;
+      if (!card) return;
+      const step = card.getBoundingClientRect().width + 8;
+      const index = Math.round(scroller.scrollLeft / Math.max(step, 1));
+      document.querySelectorAll("[data-dot]").forEach((dot) => {
+        dot.setAttribute("aria-current", String(Number(dot.dataset.dot) === index));
+      });
+    };
+    scroller.addEventListener("scroll", sync, { passive: true });
+    scroller.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      if (event.target && (event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA")) return;
+      event.preventDefault();
+      const step = scroller.firstElementChild.getBoundingClientRect().width + 8;
+      scroller.scrollBy({ left: event.key === "ArrowRight" ? step : -step, behavior: "smooth" });
+    });
+    sync();
   }
   function renderRank() {
     const el = document.getElementById("rank");
@@ -909,6 +952,14 @@
   document.body.addEventListener("click", (event) => {
     const t = event.target.closest("button");
     if (!t) return;
+    if (t.dataset.car || t.dataset.dot != null) {
+      const scroller = document.getElementById("issue-carousel");
+      if (!scroller || !scroller.firstElementChild) return;
+      const step = scroller.firstElementChild.getBoundingClientRect().width + 8;
+      const index = t.dataset.dot != null ? Number(t.dataset.dot) : Math.round(scroller.scrollLeft / step) + (t.dataset.car === "next" ? 1 : -1);
+      scroller.scrollTo({ left: index * step, behavior: "smooth" });
+      return;
+    }
     if (t.id === "role-chip") {
       openWho();
       return;
