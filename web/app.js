@@ -385,14 +385,53 @@
     const live = ["assigned", "quote_draft", "quote_ok", "done_draft", "done", "recheck_draft", "recheck", "resolve_draft", "resolved", "notice_draft"];
     return (LIFE.issues || []).filter((item) => item.builder && live.indexOf(item.status) >= 0);
   }
-  const ACTION_ICONS = {
-    alert: "🔔", ask: "💬", write: "✉️", fix: "🛠️", records: "📄", committee: "🏛️",
-    router: "📋", tell: "📣", budget: "✅", assign: "👷", quote: "📝", done: "📷",
-    recheck: "🔄", learn: "📘", approve: "✓", "approve-draft": "✓", "router-edit": "✏️",
-    "router-send": "📤", "router-skip": "⏭️"
+  const ICON_BY_LABEL = {
+    "Alert me": "alert-me",
+    "Alert me if it gets worse": "alert-me",
+    "Alert me if this changes": "alert-me",
+    "Ask the school to fix it": "ask-school-fix",
+    "Ask the school about it": "ask-school-fix",
+    "Take it to the School Committee": "school-committee",
+    "Escalate to School Committee": "school-committee",
+    "Ask for this data": "ask-for-data",
+    "Request the records": "request-records",
+    "Ask for a new air check": "new-air-check",
+    "Send repair request to facilities": "repair-request",
+    "Request cooling repair quote": "repair-request",
+    "Request heating repair": "repair-request",
+    "Request ventilation fix": "repair-request",
+    "Request water testing & fixture fix": "repair-request",
+    "Request asthma-trigger cleanup": "repair-request",
+    "Request inspection from facilities": "repair-request",
+    "Request a new inspection": "schedule-reinspection",
+    "Tell parents": "tell-parents",
+    "Tell parents what's happening": "tell-parents",
+    "Mark fixed": "mark-fixed",
+    "Add a CO2 sensor to those rooms": "add-sensor",
+    "Approve priority and budget": "approve-priority",
+    "Assign a builder": "assign-builder",
+    "Approve what the bots learned": "approve-learning",
+    "Approve what Kindred AI Bots learned": "approve-learning",
+    "Schedule re-inspection": "schedule-reinspection",
+    "Draft quote": "draft-quote",
+    "Inspect and draft a quote": "draft-quote",
+    "Mark done and add a photo": "done-with-photo",
+    "Mark done with a photo and a new reading": "done-with-photo",
+    "Request a re-check": "request-recheck"
   };
-  function actionIcon(id) {
-    return '<span class="act-ico" data-icon="' + esc(id || "note") + '" aria-hidden="true">' + (ACTION_ICONS[id] || "•") + "</span>";
+  const ICON_BY_ACT = {
+    alert: "alert-me", ask: "ask-school-fix", write: "ask-school-fix", fix: "ask-school-fix",
+    records: "request-records", committee: "school-committee", router: "repair-request",
+    tell: "tell-parents", budget: "approve-priority", assign: "assign-builder",
+    learn: "approve-learning", quote: "draft-quote", done: "done-with-photo", recheck: "request-recheck"
+  };
+  const TEXT_ONLY_ACT = { approve: 1, "approve-draft": 1, "router-send": 1, "router-edit": 1, "router-skip": 1 };
+  function actionIcon(id, label) {
+    if (TEXT_ONLY_ACT[id] || label === "Approve" || label === "Approve draft" || label === "Approve & send" || label === "Edit" || label === "Skip" || label === "Refresh air") return "";
+    const iconId = ICON_BY_LABEL[label] || ICON_BY_ACT[id] || "";
+    if (!iconId) return "";
+    const base = "icons/96/" + iconId;
+    return '<img class="act-ico" data-icon="' + esc(iconId) + '" src="' + base + '.webp" width="28" height="28" alt="" onerror="this.onerror=null;this.src=\'' + base + '.png\'">';
   }
   function pilotButtons(buttons) {
     return '<div class="pilot-actions">' + buttons.map((b) =>
@@ -405,7 +444,7 @@
       (b.index != null ? ' data-index="' + esc(b.index) + '"' : "") +
       (b.type ? ' data-type="' + esc(b.type) + '"' : "") +
       (b.trade ? ' data-trade="' + esc(b.trade) + '"' : "") +
-      ">" + actionIcon(b.act) + "<span>" + esc(b.label) + "</span></button>"
+      ">" + actionIcon(b.act, b.label) + "<span>" + esc(b.label) + "</span></button>"
     ).join("") + "</div>";
   }
   function evidenceBlock(s) {

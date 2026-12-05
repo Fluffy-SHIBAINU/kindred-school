@@ -228,7 +228,7 @@ button { cursor: pointer; }
 .status-line { font-size: 22px; letter-spacing: -0.04em; margin: 8px 0 4px; }
 .pilot-actions { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
 .pilot-actions button { width: 100%; min-height: 46px; border-radius: 10px; text-transform: none; letter-spacing: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; text-align: left; }
-.act-ico { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; font-size: 18px; }
+.act-ico { width: 28px; height: 28px; flex: 0 0 28px; display: block; object-fit: contain; }
 .carousel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .carousel-head p { margin: 0; font-size: 14px; }
 .carousel-head button { width: 36px; min-height: 36px; border-radius: 999px; }
