@@ -1461,8 +1461,7 @@
       return;
     }
     if (t.id === "role-chip") {
-      if (state.mode === "parent" || state.mode === "school") openSchools();
-      else openWho();
+      openWho();
       return;
     }
     if (t.id === "schools-change") {
