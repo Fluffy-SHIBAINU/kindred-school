@@ -82,6 +82,12 @@ def init_db():
               id INTEGER PRIMARY KEY,
               ts TEXT, school_id TEXT, email TEXT, asthma INTEGER
             );
+            CREATE TABLE IF NOT EXISTS issues (
+              id INTEGER PRIMARY KEY,
+              ts TEXT, school_id TEXT, title TEXT, detail TEXT,
+              status TEXT, builder TEXT, photo TEXT,
+              draft_action TEXT, draft_body TEXT, urgency INTEGER
+            );
             """
         )
         ensure_column(conn, "feedback", "rule", "TEXT")
@@ -307,7 +313,7 @@ def apply_live(co2_rows, temp_rows):
     return updated
 
 
-def xai(system, user):
+def xai(system, user, timeout=25):
     key = os.environ.get("XAI_API_KEY")
     if not key:
         return None
@@ -325,7 +331,7 @@ def xai(system, user):
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode())
         return body["choices"][0]["message"]["content"].strip()
     except Exception:
@@ -720,6 +726,7 @@ def event_from_row(row):
 def startup():
     init_db()
     load_catalog()
+    seed_issue()
     audit("monitor", "startup", f"Catalog loaded from {CATALOG.get('source')}.")
 
 
@@ -1034,6 +1041,254 @@ def bot_feedback(since: str | None = None, authorization: str | None = Header(de
     else:
         events = events[:100]
     return {"feedback": events}
+
+
+STATUS_LINE = {
+    "open": "A repair has not been sent.",
+    "repair_draft": "The repair request is ready to approve.",
+    "repair_requested": "The district has the repair request.",
+    "budget_draft": "The budget note is ready to approve.",
+    "budget_ok": "The budget is approved. Assign a builder.",
+    "assign_draft": "The assignment is ready to approve.",
+    "assigned": "A builder has this job.",
+    "quote_draft": "The quote is ready to approve.",
+    "quote_ok": "The quote is approved. The work can be marked done.",
+    "done_draft": "The finished note is ready to approve.",
+    "done": "The builder says the work is done.",
+    "recheck_draft": "The re-check is ready to approve.",
+    "recheck": "The latest readings are in.",
+    "resolve_draft": "Marking this fixed is ready to approve.",
+    "resolved": "This is fixed. Parents have not been told.",
+    "notice_draft": "The note to parents is ready to approve.",
+    "notified": "Parents were told. This is closed.",
+}
+
+# action -> (required status, draft status, status after approve, plain refusal)
+LIFECYCLE = {
+    "repair": ("open", "repair_draft", "repair_requested", "A repair request is already on its way."),
+    "budget": ("repair_requested", "budget_draft", "budget_ok", "The school has not sent a repair request yet."),
+    "assign": ("budget_ok", "assign_draft", "assigned", "Approve the budget before you assign a builder."),
+    "quote": ("assigned", "quote_draft", "quote_ok", "This job is not assigned to a builder yet."),
+    "done": ("quote_ok", "done_draft", "done", "Approve the quote before marking the work done."),
+    "recheck": ("done", "recheck_draft", "recheck", "Mark the work done before a re-check."),
+    "fixed": ("recheck", "resolve_draft", "resolved", "Ask for a re-check before marking this fixed."),
+    "tell": ("resolved", "notice_draft", "notified", "Mark it fixed before telling parents."),
+}
+
+DRAFT_NEXT = {spec[1]: spec[2] for spec in LIFECYCLE.values()}
+BUILDER_NAME = "Rivera HVAC"
+
+
+def suggested_action(status):
+    return {
+        "open": "repair",
+        "repair_draft": "approve",
+        "repair_requested": "budget",
+        "budget_draft": "approve",
+        "budget_ok": "assign",
+        "assign_draft": "approve",
+        "assigned": "quote",
+        "quote_draft": "approve",
+        "quote_ok": "done",
+        "done_draft": "approve",
+        "done": "recheck",
+        "recheck_draft": "approve",
+        "recheck": "fixed",
+        "resolve_draft": "approve",
+        "resolved": "tell",
+        "notice_draft": "approve",
+    }.get(status, "")
+
+
+def pick_demo_school():
+    best = None
+    for school in CATALOG["boston"]:
+        try:
+            tone = tier_of(school)
+        except (KeyError, TypeError):
+            continue
+        if tone["tier"] != "severe":
+            continue
+        rank = (len(tone["severe"]), 1 if "heat" in tone["severe"] else 0)
+        if best is None or rank > best[0]:
+            best = (rank, school, tone)
+    if best:
+        return best[1], best[2]
+    if CATALOG["boston"]:
+        school = CATALOG["boston"][0]
+        return school, tier_of(school)
+    return None, None
+
+
+def issue_title(tone):
+    kinds = tone.get("severe") or []
+    if "heat" in kinds and "asthma" in kinds:
+        return "A room was too hot, and asthma is high"
+    if "heat" in kinds:
+        return "A room was too hot"
+    if "air" in kinds:
+        return "A classroom was very stuffy"
+    if "water" in kinds:
+        return "A fountain needs a repair"
+    if "asthma" in kinds:
+        return "Asthma is high and the building is stressed"
+    return "This school needs a look"
+
+
+def issue_detail(tone):
+    kinds = tone.get("severe") or []
+    if "heat" in kinds:
+        return "A classroom ran hot enough to need a person."
+    if "air" in kinds:
+        return "The air was stuffy enough to need a person."
+    if "water" in kinds:
+        return "A fountain should be fixed before children drink from it."
+    return "The building needs a person to look."
+
+
+def seed_issue():
+    with db() as conn:
+        existing = conn.execute("SELECT id FROM issues LIMIT 1").fetchone()
+    if existing:
+        return
+    school, tone = pick_demo_school()
+    if not school:
+        return
+    title = issue_title(tone)
+    with db() as conn:
+        conn.execute(
+            """INSERT INTO issues
+               (ts, school_id, title, detail, status, builder, photo, draft_action, draft_body, urgency)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (iso_now(), school["id"], title, issue_detail(tone), "open", "", "", "", "", 100),
+        )
+    audit("monitor", "seed", f"Demo issue at {school['name']}: {title}")
+
+
+def public_issue(row):
+    school = find_school(row["school_id"])
+    return {
+        "id": row["id"],
+        "ts": row["ts"],
+        "schoolId": row["school_id"],
+        "schoolName": (school or {}).get("name") or row["school_id"],
+        "address": (school or {}).get("address") or "",
+        "title": row["title"],
+        "detail": row["detail"],
+        "status": row["status"],
+        "statusLine": STATUS_LINE.get(row["status"], row["status"]),
+        "builder": row["builder"] or "",
+        "photo": row["photo"] or "",
+        "draftAction": row["draft_action"] or "",
+        "draft": row["draft_body"] or "",
+        "urgency": row["urgency"] or 0,
+        "evidence": evidence(school) if school else (row["detail"] or ""),
+        "suggested": suggested_action(row["status"]),
+    }
+
+
+def lifecycle_text(action, row, school):
+    name = (school or {}).get("name") or row["school_id"]
+    title = row["title"]
+    ev = evidence(school) if school else row["detail"]
+    prompts = {
+        "repair": f"Write a 2-sentence repair request for {name}. Problem: {title}. Evidence: {ev}",
+        "budget": f"Write one sentence approving funds for the repair at {name}. Problem: {title}.",
+        "assign": f"Write one sentence assigning {BUILDER_NAME} to {name} for this job: {title}.",
+        "quote": f"Write a 2-sentence quote from a contractor for {name}. Job: {title}. Evidence: {ev}",
+        "done": f"Write one sentence saying the work at {name} is done. Job: {title}.",
+        "recheck": f"Write one sentence about a re-check at {name} using this evidence: {ev}",
+        "fixed": f"Write one sentence marking {name} fixed. Job: {title}.",
+        "tell": f"Write a 2-sentence note telling parents the repair at {name} is done. Job: {title}. Not medical advice.",
+    }
+    text = xai(
+        "You write short plain notes for parents and school staff. No jargon. Do not invent numbers.",
+        prompts[action],
+        timeout=6,
+    )
+    if text:
+        return text
+    fallback = {
+        "repair": f"Please fix {name}. {title}. {ev}",
+        "budget": f"Approve funds for {name}. The job is: {title}.",
+        "assign": f"Assign {BUILDER_NAME} to {name}. The job is: {title}.",
+        "quote": f"Quote for {name}: {title}. The work follows the evidence on the card.",
+        "done": f"The work at {name} is done. {title}.",
+        "recheck": f"Re-check at {name}. Latest readings: {ev}",
+        "fixed": f"Mark {name} fixed. {title}. The re-check is in.",
+        "tell": f"{name}: the repair is done. {title}. This is not medical advice.",
+    }
+    return fallback[action]
+
+
+class ActIn(BaseModel):
+    action: str | None = None
+    photo: str | None = None
+    builder: str | None = None
+
+
+def load_issue(issue_id):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM issues WHERE id=?", (issue_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "No issue")
+    return row
+
+
+@app.get("/api/lifecycle")
+def lifecycle_list():
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM issues ORDER BY urgency DESC, id ASC").fetchall()
+    issues = [public_issue(row) for row in rows]
+    demo = issues[0]["schoolId"] if issues else ""
+    return {"demoSchoolId": demo, "builderName": BUILDER_NAME, "issues": issues}
+
+
+@app.post("/api/lifecycle/{issue_id}/draft")
+def lifecycle_draft(issue_id: int, body: ActIn):
+    action = (body.action or "").strip()
+    spec = LIFECYCLE.get(action)
+    if not spec:
+        raise HTTPException(400, "Unknown step")
+    required, draft_status, _approved, refusal = spec
+    row = load_issue(issue_id)
+    if row["status"] == draft_status and row["draft_action"] == action:
+        return public_issue(row)
+    if row["status"] != required:
+        raise HTTPException(409, refusal)
+    if action == "done" and body.photo and len(body.photo) > 450000:
+        raise HTTPException(400, "That photo is too big.")
+    school = find_school(row["school_id"])
+    text = lifecycle_text(action, row, school)
+    photo = body.photo if action == "done" and body.photo else (row["photo"] or "")
+    with db() as conn:
+        conn.execute(
+            "UPDATE issues SET status=?, draft_action=?, draft_body=?, photo=? WHERE id=?",
+            (draft_status, action, text, photo, issue_id),
+        )
+        row = conn.execute("SELECT * FROM issues WHERE id=?", (issue_id,)).fetchone()
+    audit("lifecycle-bot", "draft", f"{action} #{issue_id} {(school or {}).get('name', '')}".strip())
+    return public_issue(row)
+
+
+@app.post("/api/lifecycle/{issue_id}/approve")
+def lifecycle_approve(issue_id: int):
+    row = load_issue(issue_id)
+    nxt = DRAFT_NEXT.get(row["status"])
+    if not nxt:
+        raise HTTPException(409, "Nothing is waiting for approval.")
+    builder = row["builder"] or ""
+    if row["draft_action"] == "assign":
+        builder = BUILDER_NAME
+    with db() as conn:
+        conn.execute(
+            "UPDATE issues SET status=?, builder=?, draft_action='' WHERE id=?",
+            (nxt, builder, issue_id),
+        )
+        row = conn.execute("SELECT * FROM issues WHERE id=?", (issue_id,)).fetchone()
+    school = find_school(row["school_id"])
+    audit("human", "approve", f"{row['status']} #{issue_id} {(school or {}).get('name', '')}".strip())
+    return public_issue(row)
 
 
 @app.get("/api/audit")
