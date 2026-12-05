@@ -241,9 +241,10 @@ window.MapStyle = (function () {
     const state = MARKER_STATE[tier] || "unknown";
     el.className = "kz ks-marker ks-marker--" + state + (selected ? " ks-marker--selected" : "") + (dim ? " kz-dim" : "");
     el.style.setProperty("--delay", markerDelay(id));
-    const safe = String(name || "School").replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g, "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-    el.title = safe;
-    el.setAttribute("aria-label", dim ? safe + ", not one of your schools" : safe);
+    const plain = String(name || "School").replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g, "");
+    const safe = plain.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    el.title = plain;
+    el.setAttribute("aria-label", plain);
     if (dim) el.disabled = true;
     const face = markerImg("ks-marker-building", "markers/128/" + state + ".webp", "markers/128/" + state + ".png", 44, 44);
     const shadow = markerImg("ks-marker-shadow", "markers/shadow.webp", "markers/shadow.png", 36, 12);
@@ -276,8 +277,9 @@ window.MapStyle = (function () {
     const el = document.createElement("button");
     el.type = "button";
     el.className = "kz-cluster kz-" + tier;
-    const label = count === 1 ? "1 school" : count + " schools";
-    el.textContent = String(count);
+    const visible = String(count);
+    const label = visible + (count === 1 ? " school" : " schools");
+    el.textContent = visible;
     el.setAttribute("aria-label", label);
     el.title = label;
     return el;

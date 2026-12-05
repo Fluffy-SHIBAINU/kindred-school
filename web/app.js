@@ -609,7 +609,7 @@
     ]);
   }
   function cardShell(level, icon, title, line, bar, buttons, evidence) {
-    return '<article class="verdict ' + level + '"><p class="verdict-line"><span class="vic" aria-hidden="true">' + icon + '</span>' + esc(title) + "</p>" +
+    return '<article class="verdict ' + level + '" tabindex="0" role="region" aria-label="' + esc(title || "School details") + '"><p class="verdict-line"><span class="vic" aria-hidden="true">' + icon + '</span>' + esc(title) + "</p>" +
       "<p>" + esc(line) + "</p>" + bar + buttons +
       '<details class="evidence"><summary>See the evidence</summary>' + evidence + "</details></article>";
   }
@@ -728,7 +728,7 @@
     const at = steps.findIndex((step) => step[0] === status);
     const times = item.step_times || {};
     return '<div class="steps">' + steps.map((step, i) => {
-      const stamp = times[step[0]] || (step[0] === "drafting" ? times.in_progress : "") || "";
+      const stamp = shortTime(times[step[0]] || (step[0] === "drafting" ? times.in_progress : "") || "");
       return '<div class="step' + (i <= at ? " on" : "") + (i === at ? " cur " + (step[0] === "drafting" ? "in_progress" : step[0]) : "") + '"><i></i><span>' + step[1] + "</span><small>" + esc(stamp) + "</small></div>";
     }).join("") + "</div>";
   }
@@ -736,7 +736,7 @@
     const rows = item.thread || [];
     if (!rows.length) return "";
     return '<div class="thread">' + rows.map((msg) =>
-      '<p><strong>' + esc(msg.from || "") + '</strong> <small>' + esc(msg.at || "") + "</small><br>" + shown(msg.text || "") + "</p>"
+      '<p><strong>' + esc(msg.from || "") + '</strong> <small>' + esc(shortTime(msg.at || "")) + "</small><br>" + shown(msg.text || "") + "</p>"
     ).join("") + "</div>";
   }
   function mailNote() {
@@ -972,6 +972,7 @@
         state.flow.request = row;
         upsertCare(row);
         renderPanel();
+        rememberPlace(true);
       }, Math.max(0, 700 - (Date.now() - started)));
     }).catch((err) => {
       state.flow = null;
@@ -996,6 +997,7 @@
       flow.request = row;
       upsertCare(row);
       renderPanel();
+      rememberPlace(true);
     }).catch((err) => { state.banner = err.message; renderPanel(); });
   }
   function schoolFacts(s) {
@@ -1201,7 +1203,7 @@
   function roleSlide(s, level, icon, title, facts, kind) {
     return {
       level: level,
-      html: '<article class="verdict ' + level + '"><p class="verdict-line"><span class="vic" aria-hidden="true">' + icon + "</span>" + esc(title) + "</p>" +
+      html: '<article class="verdict ' + level + '" tabindex="0" role="region" aria-label="' + esc(title || "School details") + '"><p class="verdict-line"><span class="vic" aria-hidden="true">' + icon + "</span>" + esc(title) + "</p>" +
         facts + slideActions(s, kind) + adminDetails(s, kind) + "</article>"
     };
   }
@@ -1212,7 +1214,7 @@
     const n = care.length + repairs.length;
     const rows = care.slice(0, 4).map((item) => "<p><strong>" + esc(item.title) + "</strong> " + statusPill(item.status) + "</p>").join("") +
       repairs.slice(0, 3).map((item) => "<p><strong>" + esc(requestTitle(item.request_type) || item.issue) + "</strong> " + statusPill(item.status) + "</p>").join("");
-    return { level: "watch", html: '<article class="verdict"><p class="verdict-line">Requests (' + n + ")</p>" + (rows || '<p class="note">No requests yet.</p>') + "</article>" };
+    return { level: "watch", html: '<article class="verdict" tabindex="0" role="region" aria-label="Requests"><p class="verdict-line">Requests (' + n + ")</p>" + (rows || '<p class="note">No requests yet.</p>') + "</article>" };
   }
   function roleCarousel(s) {
     const tone = tierOf(s);
@@ -1483,16 +1485,47 @@
     if (state.mode) params.set("role", state.mode);
     if (state.selected) params.set("school", state.selected);
     else params.delete("school");
+    if (state.flow && state.flow.request) {
+      params.set("request", String(state.flow.request.id));
+      params.set("step", state.flow.phase || "draft");
+    } else {
+      params.delete("request");
+      params.delete("step");
+    }
     const query = params.toString();
-    return location.pathname + (query ? "?" + query : "") + location.hash;
+    const path = location.pathname && location.pathname !== "about:blank" ? location.pathname : "/map/";
+    return path + (query ? "?" + query : "");
   }
   function rememberPlace(push) {
     const next = placeUrl();
-    const current = location.pathname + location.search + location.hash;
+    if (!next || next.indexOf("about:") === 0) return;
+    const current = location.pathname + location.search;
     if (next === current) return;
-    const data = { school: state.selected, role: state.mode };
+    const data = {
+      school: state.selected,
+      role: state.mode,
+      request: state.flow && state.flow.request ? state.flow.request.id : null,
+      step: state.flow ? state.flow.phase : null
+    };
     if (push) history.pushState(data, "", next);
     else history.replaceState(data, "", next);
+  }
+  function restoreFlow(request, step) {
+    if (!request || !step) {
+      state.flow = null;
+      return;
+    }
+    state.flow = {
+      card: "school",
+      school: request.school_code,
+      kind: request.action,
+      phase: step,
+      draft: request.draft || "",
+      subject: request.title || "",
+      recipient: request.recipient || "",
+      request: request,
+      message: request.message || null
+    };
   }
   function open(id, push) {
     const s = byId(id);
@@ -1626,12 +1659,18 @@
     });
   }
   window.addEventListener("popstate", () => {
+    if (!location.pathname || location.pathname === "about:blank") {
+      history.pushState({ role: state.mode, school: state.selected }, "", "/map/");
+    }
     const params = new URLSearchParams(location.search);
     const role = params.get("role");
     if (role === "parent" || role === "school" || role === "admin" || role === "builder") state.mode = role;
-    const school = params.get("school");
+    const request = params.get("request") ? (CARE || []).find((item) => String(item.id) === String(params.get("request"))) : null;
+    restoreFlow(request, params.get("step"));
+    const school = (request && request.school_code) || params.get("school");
     if (school && byId(school)) open(school, false);
     else {
+      state.flow = null;
       state.hidePanel = true;
       state.selected = null;
       renderPanel();
@@ -2294,9 +2333,11 @@
     const boot = document.getElementById("boot");
     if (boot) boot.hidden = true;
     const query = new URLSearchParams(location.search);
-    const requestId = query.get("request");
+    const requestId = query.get("request") || place.get("request");
     const request = requestId ? (CARE || []).find((item) => String(item.id) === String(requestId)) : null;
+    restoreFlow(request, query.get("step") || place.get("step"));
     const schoolId = (request && request.school_code) || query.get("school") || place.get("school");
+    history.replaceState({ school: schoolId, role: state.mode, request: requestId, step: query.get("step") }, "", placeUrl());
     if (schoolId && byId(schoolId)) open(schoolId, false);
     loadLearned();
     refreshCare();
