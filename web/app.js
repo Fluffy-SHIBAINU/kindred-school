@@ -54,6 +54,11 @@
   let NOTICES = [];
   let map, cluster;
 
+  function safeUrl(url) {
+    const value = String(url || "").trim();
+    if (!/^https?:\/\//i.test(value)) return "";
+    return value;
+  }
   function esc(v) {
     return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
@@ -343,7 +348,7 @@
         : "No room was at or above " + T.heat.watchF + "°F this morning." + (s.heat.hvac ? " HVAC: " + s.heat.hvac + "." : "");
       blocks.push('<div class="block"><h3>Heat ' + (bad ? badge("warn", "Severe") : watch ? badge("watch", "Watch") : badge("", "Clear")) + " " + badge("", "Real") + "</h3>" +
         "<p>" + esc(why) + "</p>" +
-        (s.heat.hotRooms && s.heat.hotRooms.length ? "<p>" + s.heat.hotRooms.map((r) => esc(roomLabel(r[0])) + " " + r[1] + "°F").join(" · ") + "</p>" : "") +
+        (s.heat.hotRooms && s.heat.hotRooms.length ? "<p>" + s.heat.hotRooms.map((r) => esc(roomLabel(r[0])) + " " + esc(r[1]) + "°F").join(" · ") + "</p>" : "") +
         '<p class="note">78°F is TerraBase’s line for High. Council list: 2025 docket 0149.</p>' +
         fb(s.id + ":heat") + "</div>");
     }
@@ -634,7 +639,7 @@
       const line = level === "good"
         ? "Classrooms stayed around " + rnd(s.heat.tempMed) + "°F, under " + T.heat.watchF + "°F."
         : "Some classrooms hit " + high + "°F. Above " + T.heat.watchF + "°F is too hot to learn well.";
-      const rooms = (s.heat.hotRooms || []).map((r) => esc(roomLabel(r[0])) + " " + r[1] + "°F").join(" · ");
+      const rooms = (s.heat.hotRooms || []).map((r) => esc(roomLabel(r[0])) + " " + esc(r[1]) + "°F").join(" · ");
       const ev = "<p>" + (rooms || "No room was over the line.") + "</p><p class=\"note\">78°F is the line for High. Council list: 2025 docket 0149.</p>";
       cards.push({ level: level, html: cardShell(level, "Heat", title, line, meter(place(classTemp(s), T.heat.watchF, T.heat.severeRoomF)), flowSlot(s, "heat"), ev) });
     } else missing.push("temperature");
@@ -666,7 +671,6 @@
       const line = "Ventilation was " + (s.buildbps.vent || "not rated") + ". Air quality was " + (s.buildbps.aq || "not rated") + ".";
       cards.push({ level: "watch", html: cardShell("watch", "Check", title, line, meter(70), flowSlot(s, "check"), "<p>BuildBPS visit, 2015. Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ".</p>") });
     }
-    if (s.building_systems && Object.keys(s.building_systems).length) missing.push("building systems");
     const rank = { bad: 0, watch: 1, good: 2 };
     cards.sort((a, b) => rank[a.level] - rank[b.level]);
     return { cards: issueCarousel(cards), missing: missing };
@@ -959,6 +963,27 @@
       renderPanel();
     }).catch((err) => { state.banner = err.message; renderPanel(); });
   }
+  function schoolFacts(s) {
+    if (!s) return "";
+    const grades = String(s.grades || "").trim();
+    const year = s.yearBuilt ? String(s.yearBuilt) : "";
+    const count = Number(s.enrollment);
+    const closed = String(s.name || "").indexOf("*") >= 0;
+    let enrollment = "Enrollment isn't in the SY2026 file.";
+    if (Number.isFinite(count) && count > 0) {
+      enrollment = Math.round(count) + " students" + (s.enrollmentSource === "nurse-file" ? " in the nurse file" : "");
+    } else if (closed) {
+      enrollment = "No current enrollment. This program is closed.";
+    }
+    const bits = [
+      s.address ? s.address : "Street address isn't in this directory" + (s.district ? ". " + s.district : "") + ".",
+      grades ? "Grades " + grades : "Grades aren't in the 2015 building file.",
+      enrollment,
+      year ? "Built " + year : "Year built isn't in the 2015 building file."
+    ];
+    if (s.lowIncome == null || s.lowIncome === "") bits.push("The low-income share isn't in the SY2026 file.");
+    return '<p class="where">' + bits.map(esc).join(" · ") + "</p>";
+  }
   function parentPanel() {
     const s = byId(state.selected || state.childSchool || LIFE.demoSchoolId);
     if (!s) return "";
@@ -974,7 +999,7 @@
       ? '<p class="quiet">Some checks aren\'t public yet for this school (' + esc(pack.missing.join(", ")) + ").</p>" +
         pilotButtons([{ act: "records", topic: "Public records for what is not public yet at " + s.name + ": " + pack.missing.join(", ") + ".", label: "Ask for this data", suggest: true }])
       : "";
-    return panelShell("Parent", s.name, "", "", saved + draftHtml + pack.cards + quiet + myRequests());
+    return panelShell("Parent", s.name, "", "", schoolFacts(s) + saved + draftHtml + pack.cards + quiet + myRequests());
   }
   function repairsFor(schoolId) {
     return (REPAIRS || []).filter((item) => item.school_code === schoolId);
@@ -1045,7 +1070,8 @@
         { act: "router-skip", request: req.id, index: index, label: "Skip" }
       ]);
       return '<article class="router"><p><strong>' + esc(builder.name) + "</strong></p><p>" + shown(builder.why || "") + "</p>" +
-        (builder.source_url ? '<p><a href="' + esc(builder.source_url) + '" target="_blank" rel="noopener">Source</a></p>' : "") +
+        (safeUrl(builder.source_url) ? '<p><a href="' + esc(safeUrl(builder.source_url)) + '" target="_blank" rel="noopener">Source</a></p>' : "") +
+        (builder.email || builder.phone ? "" : '<p class="note">No phone or email is published for this firm.</p>') +
         letterHtml + sent + actions + "</article>";
     }).join("");
     const rawCredit = String(req.researched_by || "");
@@ -1194,7 +1220,7 @@
   function rolePanel(micro, s, citywide) {
     return '<button type="button" class="close" id="panel-close">Close</button><p class="micro">' + esc(micro) +
       (citywide ? ' <button type="button" class="textish" data-act="citywide">All schools</button>' : "") + "</p>" +
-      (state.banner ? '<p class="note">' + esc(state.banner) + "</p>" : "") + roleCarousel(s);
+      (state.banner ? '<p class="note">' + esc(state.banner) + "</p>" : "") + schoolFacts(s) + roleCarousel(s);
   }
   function schoolPanel() {
     const s = byId(state.selected || state.mySchool || LIFE.demoSchoolId);
@@ -1221,7 +1247,7 @@
         (p.detail ? "<p>" + esc(p.detail) + "</p>" : "") +
         (p.reason ? '<p class="note">' + esc(p.reason) + "</p>" : "") +
         (p.status === "pending"
-          ? '<div class="actions"><button type="button" class="dark" data-learn="' + p.id + '">Approve</button><button type="button" class="light" data-reject="' + p.id + '">Reject</button></div>'
+          ? '<div class="actions"><button type="button" class="dark" data-learn="' + esc(p.id) + '">Approve</button><button type="button" class="light" data-reject="' + esc(p.id) + '">Reject</button></div>'
           : '<p class="note">' + esc(p.status) + "</p>")
       ).join("")
       : "<p>Nothing proposed yet.</p>";
@@ -1304,7 +1330,7 @@
     const picked = state.selected ? byId(state.selected) : null;
     if (picked) {
       const sensor = plainStatus(picked);
-      return panelShell("Builder", picked.name, sensor.label, sensor.why, evidenceBlock(picked) + '<p><button type="button" class="textish" data-act="citywide">All jobs</button></p>' + businessCard() + lists);
+      return panelShell("Builder", picked.name, sensor.label, sensor.why, schoolFacts(picked) + evidenceBlock(picked) + '<p><button type="button" class="textish" data-act="citywide">All jobs</button></p>' + businessCard() + lists);
     }
     const lead = assigned[0] || open[0];
     return panelShell(
@@ -1445,7 +1471,7 @@
         (p.detail ? "<p>" + esc(p.detail) + "</p>" : "") +
         (p.reason ? "<p class=\"note\">" + esc(p.reason) + "</p>" : "") +
         (p.status === "pending"
-          ? '<div class="actions"><button type="button" class="dark" data-learn="' + p.id + '">Approve</button><button type="button" class="light" data-reject="' + p.id + '">Reject</button></div>'
+          ? '<div class="actions"><button type="button" class="dark" data-learn="' + esc(p.id) + '">Approve</button><button type="button" class="light" data-reject="' + esc(p.id) + '">Reject</button></div>'
           : '<p class="note">' + esc(p.status) + "</p>")
       ).join("");
     }).catch(() => { el.textContent = "The learning log is not reachable."; });

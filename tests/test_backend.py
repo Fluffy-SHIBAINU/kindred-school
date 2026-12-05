@@ -248,6 +248,77 @@ def test_repair_without_a_type_gets_fallback_builders():
     assert "grok" not in text.lower()
 
 
+def test_inputs_are_limited_and_script_text_stays_text():
+    try:
+        server.create_repair_request(server.RepairIn(school_code="NO-SUCH", issue="Door", evidence="Hall"))
+        raise AssertionError("unknown school should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 400
+        assert "map" in str(exc.detail)
+    try:
+        server.create_repair_request(server.RepairIn(school_code="BPS-107", issue="   ", evidence="Hall"))
+        raise AssertionError("empty issue should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 400
+    try:
+        server.create_repair_request(server.RepairIn(school_code="BPS-107", issue="x" * 2001, evidence="Hall"))
+        raise AssertionError("long issue should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 400
+        assert "too long" in str(exc.detail)
+    saved = server.create_repair_request(server.RepairIn(
+        school_code="BPS-107\u202e",
+        issue="<script>alert(1)</script>\u202e Door",
+        evidence="note\u202e<img src=x onerror=alert(1)>",
+    ))
+    assert "\u202e" not in saved["issue"]
+    assert "\u202e" not in saved["evidence"]
+    assert "\u202e" not in saved["school_code"]
+    assert "<script>alert(1)</script>" in saved["issue"]
+    escaped = server.escape_html(saved["issue"] + saved["evidence"])
+    assert "<script>" not in escaped
+    assert "<img" not in escaped
+    assert "&lt;script&gt;" in escaped
+
+
+def test_cleanup_deletes_only_qa_rows():
+    kept = server.create_care(server.CareIn(school_code="BPS-107", action="records", role="parent"))
+    with server.db() as conn:
+        conn.execute(
+            "INSERT INTO care_requests (ts, role, school_code, action, title, status) VALUES (?,?,?,?,?,?)",
+            ("t", "parent", "BPS-107", "records", "QA probe request", "sent"),
+        )
+        cur = conn.execute(
+            "INSERT INTO feedback (ts, school_id, target, verdict, comment, rule) VALUES (?,?,?,?,?,?)",
+            ("t", "BPS-107", "heat", "Wrong", "QA heat mark", "heat_watch"),
+        )
+        feedback_id = cur.lastrowid
+        conn.execute(
+            """INSERT INTO proposals
+               (ts, summary, path, before, after, status, reason, source, bot_name, rule, change, evidence)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            ("t", "A real line", "heat.watchF", "{}", "{}", "pending", "Two marks", "rule", "", "heat", "{}", json.dumps([feedback_id])),
+        )
+        conn.execute(
+            "INSERT INTO notifications (role, scope_id, title, preview, read, created_at) VALUES (?,?,?,?,0,?)",
+            ("admin", "BPS-107", "QA bell", "leave this", "t"),
+        )
+        conn.execute(
+            "INSERT INTO audit (ts, actor, action, detail) VALUES (?,?,?,?)",
+            ("t", "qa", "note", "QA wrote this"),
+        )
+    removed = server.qa_cleanup()
+    assert removed["care"] == 1
+    assert removed["feedback"] == 1
+    assert removed["proposals"] == 1
+    assert removed["notifications"] == 1
+    assert removed["audit"] == 1
+    with server.db() as conn:
+        titles = [row["title"] for row in conn.execute("SELECT title FROM care_requests").fetchall()]
+    assert kept["title"] in titles
+    assert "QA probe request" not in titles
+
+
 def test_admin_inbox_groups_by_school():
     server.create_care(server.CareIn(school_code="BPS-107", action="records", role="parent"))
     server.create_care(server.CareIn(school_code="BPS-106", action="inspection", role="school"))
