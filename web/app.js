@@ -699,7 +699,7 @@
         letterHtml + sent + actions + "</article>";
     }).join("");
     const rawCredit = String(req.researched_by || "");
-    const credit = !rawCredit || /Bot\s*·[^)]*Kindred router/i.test(rawCredit)
+    const credit = !rawCredit || rawCredit === "Kindred AI Bot" || /Bot\s*·[^)]*Kindred router/i.test(rawCredit)
       ? "Kindred AI Bot researched these builders"
       : "Researched by " + rawCredit;
     return '<p><strong>' + esc(title) + '</strong></p><p class="note">' + esc(credit) + "</p>" + cards;

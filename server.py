@@ -1338,6 +1338,7 @@ REQUEST_TRADES = {
     "heating_repair": "boiler/HVAC",
 }
 SEED_REQUEST_TYPES = {"cooling_repair", "ventilation_fix"}
+HVAC_SEED_TYPES = {"cooling_repair", "ventilation_fix", "heating_repair", "reinspection"}
 
 
 class RepairIn(BaseModel):
@@ -1452,6 +1453,36 @@ def public_repair(row):
     }
 
 
+def templated_seed_builders(school_code, issue, evidence_text):
+    seed = read_seed_builders()
+    if not seed:
+        return []
+    school = find_school(school_code) or {}
+    school_name = school.get("name") or school_code
+    address = (school.get("address") or "").strip()
+    where = school_name + (", " + address if address else "")
+    evidence_line = (evidence_text or "").strip() or (issue or "The school needs HVAC help.")
+    out = []
+    for item in seed["builders"][:3]:
+        copy = dict(item)
+        dear = (copy.get("name") or "Contractor").split("(")[0].strip().rstrip(",") or "Contractor"
+        copy["letter"] = {
+            "to": copy.get("email") or (copy.get("letter") or {}).get("to") or "",
+            "subject": f"Request for site visit and quote — {issue} at {school_name}",
+            "body": (
+                f"{school_name}\n{address}\n\n"
+                f"Dear {dear},\n\n"
+                f"We request a site visit and written quote for {issue} at {where}.\n\n"
+                f"{evidence_line}\n\n"
+                "Please contact us to schedule a site visit and provide a quote.\n\n"
+                f"Sincerely,\n{school_name}"
+            ),
+        }
+        copy["status"] = "ready"
+        out.append(copy)
+    return out
+
+
 def repair_webhook(body):
     post_bot_webhook({
         "event": "repair_request",
@@ -1545,20 +1576,15 @@ def create_repair_request(body: RepairIn):
     if request_type and request_type not in REQUEST_TRADES:
         raise HTTPException(400, "Unknown request_type")
     trade = (body.trade or "").strip() or REQUEST_TRADES.get(request_type, "")
-    seed = read_seed_builders()
-    use_seed = (
-        seed
-        and (not seed["school_code"] or seed["school_code"] == code)
-        and request_type in SEED_REQUEST_TYPES
-    )
-    if use_seed:
+    builders = templated_seed_builders(code, issue, evidence_text) if request_type in HVAC_SEED_TYPES else []
+    if builders:
         saved = insert_repair(
-            code, issue, evidence_text, seed["builders"], seed["researched_by"],
+            code, issue, evidence_text, builders, "Kindred AI Bot",
             "builders_ready", request_type, trade,
         )
     else:
         saved = insert_repair(code, issue, evidence_text, request_type=request_type, trade=trade)
-    audit("repair", "researching", f"#{saved['id']} {code} {issue}")
+    audit("repair", saved["status"], f"#{saved['id']} {code} {issue}")
     repair_webhook(saved)
     return saved
 
