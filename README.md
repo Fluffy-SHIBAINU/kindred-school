@@ -17,12 +17,12 @@ Hackathon exercise. Public data, and a few simulated files that are labeled. Not
 
 ## Backend architecture
 
-Parents, school admins, builders, and the district admin all use one Kindred AI School web app on Render. `server.py` keeps requests, messages, notifications, the audit log, and the learning store in SQLite. When a person asks for work, the server posts a signed webhook (`X-Kindred-Signature` HMAC) to the Grok Bot router **Kindred AI School Backend Handler**. That router sends the job to a specialist bot. Bots call back with `Authorization: Bearer` and `BOT_TOKEN`, for example `POST /api/bot/repair-requests/{id}/builders`. Nothing is sent until a person approves it.
+Parents, school admins, builders, and the district admin all use one Kindred AI School web app on Render. `server.py` keeps requests, messages, notifications, the audit log, and the learning store in Postgres when `DATABASE_URL` is set, and in SQLite when it is not. When a person asks for work, the server posts a signed webhook (`X-Kindred-Signature` HMAC) to the Grok Bot router **Kindred AI School Backend Handler**. That router sends the job to a specialist bot. Bots call back with `Authorization: Bearer` and `BOT_TOKEN`, for example `POST /api/bot/repair-requests/{id}/builders`, `POST /api/bot/repair-requests/{id}/letter`, and `POST /api/bot/repair-requests/{id}/verify`. The same payload posted again does not write a second copy. Nothing is sent until a person approves it.
 
 ```mermaid
 flowchart LR
   people[Parent, School admin, Builder, District admin] --> app[Kindred AI School web app]
-  app --> db[(SQLite)]
+  app --> db[(Postgres or SQLite)]
   app -->|X-Kindred-Signature HMAC| router[Kindred AI School Backend Handler]
   router --> monitor[KS Data Monitor]
   router --> verifier[KS Data Verifier]
@@ -40,7 +40,7 @@ flowchart LR
 
 KS Data Monitor watches sensor, water, and asthma readings. KS Data Verifier cross-checks them. KS School Lookup holds school and district facts. KS Escalation Repair finds three vetted builders with checked contacts and posts them back. KS Letter Drafter writes evidence-based letters. KS Parent Alert drafts parent notices. KS Approval Audit keeps the approval trail. KS Ops Health watches uptime. KS Learning Feedback learns from reviews.
 
-A fix request is stored first, then researched. A person edits the draft and clicks Approve & send. In `SEND_MODE=demo` the mail relay does not use the real recipient. The reply shows up in the bell and the thread. The district admin reviews it and assigns a builder. The builder quotes, or is already assigned, and the job can be marked done.
+A fix request is stored first, then researched. A person edits the draft and clicks Approve & send. In `SEND_MODE=demo` the mail relay does not use the real recipient. The reply shows up in the bell and the thread. The district admin reviews a school-grouped inbox and can approve priority, assign a builder, reply, or close. The builder writes a quote (amount, date, note). The admin accepts or rejects it. The builder marks the job in progress and done. Each status change is checked against the role, written to the audit log, and turned into a notification on the server. The path is drafting, sent, responded, assigned, in progress, done.
 
 ```mermaid
 sequenceDiagram
@@ -87,6 +87,19 @@ Open http://127.0.0.1:8000
 
 `PORT` changes the port. `XAI_API_KEY` turns on Kindred AI Bot for the draft wording. With no key, the same buttons use a fixed template, so the demo still runs.
 
+## Database
+
+The app reads `DATABASE_URL`. A `postgres://` or `postgresql://` URL uses Postgres through `psycopg`. Anything else uses SQLite at `data/healthy.sqlite`, or `SQLITE_PATH` if that is set. Tables are created on startup. Demo rows are inserted only when a table is empty. Startup does not wipe existing rows.
+
+On Render, set `DATABASE_URL` on the **kindred-school** web service to the **internal** connection string of the Postgres instance **kindred-school-db** (Postgres 16, Ohio, same region as the service):
+
+1. Open the `kindred-school-db` instance and copy the Internal Database URL.
+2. Open the kindred-school web service → Environment.
+3. Add `DATABASE_URL` and paste that internal URL.
+4. Save. Render redeploys, and the service creates the schema on boot.
+
+`GET /api/health` reports `database` as `postgres` or `sqlite`, and `webhook` counts for pending, delivered, failed, and skipped.
+
 ## Data
 
 | What | Where it comes from | In this app |
@@ -115,7 +128,7 @@ flowchart LR
   lines --> map
 ```
 
-Approve writes a row in `data/healthy.sqlite` and marks the draft sent. Email and text are not sent. A child’s asthma note stays in the browser.
+Approve writes a row in the database and marks the draft sent. Email and text are not sent. A child’s asthma note stays in the browser.
 
 With no Kindred AI Bot configured, the site still learns on its own. Mark heat or air **Wrong** twice and it proposes a looser line. Two **Needs edit** marks propose a new closing sentence. The proposal sits in **Kindred AI Bots** until a person approves it. Approval rewrites `thresholds.json` and the map is scored again. Reject leaves the lines alone.
 
@@ -132,7 +145,7 @@ flowchart LR
   human --> rescore[Rescoring]
 ```
 
-Each Correct, Wrong, Needs edit, or Missing evidence mark is saved, then posted in the background to `BOT_WEBHOOK_URL` when that variable is set. The header is `X-Kindred-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`, key `BOT_WEBHOOK_SECRET`, message `t.` plus the exact JSON bytes. It is not `X-Bot-Secret`. The call waits at most 5 seconds, and a failure is only written to the log. The bot can also poll `GET /api/bot/feedback?since=<iso>`.
+Each Correct, Wrong, Needs edit, or Missing evidence mark is saved, then posted in the background to `BOT_WEBHOOK_URL` when that variable is set. The header is `X-Kindred-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`, key `BOT_WEBHOOK_SECRET`, message `t.` plus the exact JSON bytes. It is not `X-Bot-Secret`. The call waits at most 5 seconds and retries twice. Each try is stored in `webhook_deliveries`. The payload includes the latest lessons from `GET /api/learning/lessons`. If no bot writes builders within `WEBHOOK_FALLBACK_SECONDS` (default 8), the server attaches the seeded builders and marks the source `seed` or `example`. The bot can also poll `GET /api/bot/feedback?since=<iso>`.
 
 Kindred AI Bot sends a proposal to `POST /api/bot/proposals`. Both of those routes require `Authorization: Bearer` and `BOT_TOKEN`. A missing or wrong token is 401. The proposal lands in the same list as the fallback learner, labeled **Proposed by Kindred AI Bot** plus the bot's name, with the reason underneath. Approve writes `thresholds.json` and scores the map again. Reject does not.
 
@@ -140,7 +153,7 @@ Kindred AI Bot sends a proposal to `POST /api/bot/proposals`. Both of those rout
 
 ## Mail
 
-Approve & send can hand the letter to Resend. `SEND_MODE` defaults to `demo`: the message goes to `DEMO_INBOX` instead of the real recipient, and the letter says `Intended recipient:`. `SEND_MODE=live` is the only mode that uses the real address. With no `RESEND_API_KEY`, nothing is posted and the card says `sent (simulated)`.
+Approve & send can hand the letter to Resend. `SEND_MODE` defaults to `demo`: the mail relay does not contact the real recipient. `SEND_MODE=live` is the only mode that uses the real address. With no `RESEND_API_KEY`, nothing is posted. The page does not label the message as simulated.
 
 `MAIL_FROM` defaults to `Kindred AI School <onboarding@resend.dev>`. `REPLY_TO` is optional. Use `{id}` in it when the reply address should carry the request id, such as `requests+{id}@domain`. The requester's own email is never written into the letter.
 
