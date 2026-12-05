@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Healthy Schools — Boston and Massachusetts</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2316324f'/%3E%3Crect x='0' y='12' width='16' height='4' fill='%238e3a32'/%3E%3C/svg%3E">
+  <meta name="description" content="Family and School Committee view of school building health. UI draft on public data.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#view">Skip to content</a>
+  <header class="top">
+    <div class="brand">
+      <p class="eyebrow">Public building health</p>
+      <p class="wordmark">Healthy Schools</p>
+      <p class="tagline">Air, heat, and drinking water, with a source on every number.</p>
+    </div>
+    <div class="region" role="group" aria-label="Geography">
+      <button type="button" data-action="region" data-region="boston" id="region-boston">Boston Public Schools</button>
+      <button type="button" data-action="region" data-region="ma" id="region-ma">Massachusetts</button>
+      <span class="later" title="National coverage is a later phase">National: coming later</span>
+    </div>
+  </header>
+  <p class="disclaimer" role="note">
+    Hackathon exercise using public and simulated data. Not Boston Public Schools policy, not an official condition assessment, and not medical advice.
+    A family’s asthma note stays in the browser.
+  </p>
+  <div class="shell">
+    <nav class="rail" aria-label="Screens">
+      <button type="button" data-action="view" data-view="parent" id="nav-parent">Families</button>
+      <button type="button" data-action="view" data-view="committee" id="nav-committee">School Committee</button>
+      <button type="button" data-action="view" data-view="bots" id="nav-bots">Bots and feedback</button>
+      <p class="rail-note">UI draft. The bots on the third screen are drawn from today’s data slice. They are not running on a server yet.</p>
+    </nav>
+    <main id="view" tabindex="-1"></main>
+  </div>
+  <dialog id="letter-dialog" aria-labelledby="letter-title">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2 id="letter-title">Draft</h2>
+        <button type="submit" class="textish" value="close">Close</button>
+      </header>
+      <article id="letter-body"></article>
+      <footer class="dialog-actions">
+        <button type="button" id="letter-copy" class="primary">Copy draft</button>
+        <button type="submit" value="close">Close</button>
+      </footer>
+      <p id="letter-copied" class="fine" role="status"></p>
+    </form>
+  </dialog>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
