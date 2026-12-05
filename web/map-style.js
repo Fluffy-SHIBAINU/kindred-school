@@ -214,6 +214,19 @@ window.MapStyle = (function () {
     return el;
   }
 
+  function armMarker(el, id) {
+    if (id) el.dataset.open = id;
+    const keep = (ev) => ev.stopPropagation();
+    el.addEventListener("pointerdown", keep);
+    el.addEventListener("mousedown", keep);
+    el.addEventListener("touchstart", keep, { passive: true });
+    el.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      if (!id || !pending || !pending.onSelect) return;
+      pending.onSelect(id);
+    });
+  }
+
   function clusterEl(count, tier) {
     const el = document.createElement("button");
     el.type = "button";
@@ -245,7 +258,7 @@ window.MapStyle = (function () {
     if (!size) {
       items.forEach((s) => {
         const el = pin(s.tier, s.kinds, s.name, zoom);
-        el.addEventListener("click", (ev) => { ev.stopPropagation(); pending.onSelect(s.id); });
+        armMarker(el, s.id);
         nodes.push(new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([s.lon, s.lat]).addTo(map));
       });
       return;
@@ -268,11 +281,17 @@ window.MapStyle = (function () {
       else if (group.length === 1) el = pin(group[0].tier, group[0].kinds, group[0].name, zoom);
       else el = clusterEl(group.length, tier);
       const target = group.length === 1 ? group[0].id : group.slice().sort((a, b) => (b.tier === "severe") - (a.tier === "severe"))[0].id;
-      el.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (group.length > 1 && zoom < 14) map.easeTo({ center: [lon, lat], zoom: Math.min(zoom + 2, 15) });
-        else pending.onSelect(target);
-      });
+      if (group.length === 1) armMarker(el, target);
+      else {
+        el.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        el.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        el.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (zoom < 14) map.easeTo({ center: [lon, lat], zoom: Math.min(zoom + 2, 15) });
+          else if (pending && pending.onSelect) pending.onSelect(target);
+        });
+      }
       nodes.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([lon, lat]).addTo(map));
     });
   }
