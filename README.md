@@ -1,5 +1,14 @@
 # Healthy Schools for Every Child - Protect Your Child
 
+## Live demo
+
+- Landing: https://kindred-school.onrender.com/
+- Map: https://kindred-school.onrender.com/map/
+- Builder: https://kindred-school.onrender.com/map/?role=builder
+- Secret admin role on request
+
+**30 seconds.** Open the map. Choose **I'm a parent**, then **Hernandez K-8** (a red school). Open a red or yellow card. To request a fix, change to **I work at a school** and press **Request cooling repair quote** or **Request ventilation fix**. Read the drafted letter and the 3 builders, then **Approve & send**. About 10 seconds later the bell shows the reply.
+
 So someone acts before a kid gets sick, not after.
 
 A map of Boston school buildings, and Massachusetts schools beside them. Green means the lines we can see are clear. Yellow is a still dot for a watch item. A moving icon is only a serious reading. A parent or a staff member can ask a bot to draft an alert, a letter, a committee note, or a repair request. Nothing is marked sent until a person clicks Approve.
@@ -60,7 +69,7 @@ flowchart LR
   human --> rescore[Rescoring]
 ```
 
-Each Correct, Wrong, Needs edit, or Missing evidence mark is saved, then posted in the background to `BOT_WEBHOOK_URL` when that variable is set. The request sends `X-Kindred-Signature: t=<unix>,v1=<hex HMAC-SHA256 of t. plus the raw JSON body>` using `BOT_WEBHOOK_SECRET`, waits at most 5 seconds, and a failure is only written to the log. The bot can also poll `GET /api/bot/feedback?since=<iso>`.
+Each Correct, Wrong, Needs edit, or Missing evidence mark is saved, then posted in the background to `BOT_WEBHOOK_URL` when that variable is set. The header is `X-Kindred-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`, key `BOT_WEBHOOK_SECRET`, message `t.` plus the exact JSON bytes. It is not `X-Bot-Secret`. The call waits at most 5 seconds, and a failure is only written to the log. The bot can also poll `GET /api/bot/feedback?since=<iso>`.
 
 Kindred AI Bot sends a proposal to `POST /api/bot/proposals`. Both of those routes require `Authorization: Bearer` and `BOT_TOKEN`. A missing or wrong token is 401. The proposal lands in the same list as the fallback learner, labeled **Proposed by Kindred AI Bot** plus the bot's name, with the reason underneath. Approve writes `thresholds.json` and scores the map again. Reject does not.
 
