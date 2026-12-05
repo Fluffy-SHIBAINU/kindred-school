@@ -7,6 +7,8 @@
     selected: null,
     asthma: false,
     alerts: new Set(),
+    serverDrafts: {},
+    letterDraft: null,
     voices: { "BPS-107": 8, "BPS-124": 7, "BPS-055": 6, "BPS-123": 6, "BPS-037": 5 },
     added: new Set(),
     status: {},
@@ -302,8 +304,15 @@
     return blocks.join("");
   }
 
+  function draftBox(draft, approveId) {
+    if (!draft) return "";
+    const sent = draft.status === "sent";
+    return '<div class="phone" id="phone"><p class="from">Draft · ' + esc(draft.via || "template") + "</p><p>" + esc(draft.body) + "</p>" +
+      (sent ? '<p class="note">Approved. Written to the audit log. Nothing was emailed.</p>' : '<button type="button" class="dark" id="' + approveId + '">Approve</button>') +
+      fb(draft.kind + ":" + draft.id) + "</div>";
+  }
   function parentActions(s) {
-    const on = state.alerts.has(s.id);
+    const pack = state.serverDrafts[s.id] || {};
     const count = voiceCount(s.id);
     const st = listStatus(s.id);
     const countLine = count >= 5
@@ -312,15 +321,17 @@
         ? "Under 5 families. The public list hides a count that small. Status: submitted."
         : "No family has added a voice yet.";
     return '<div class="block"><h3>What you can do</h3>' +
-      '<p class="note">A bot can draft these. Nothing goes out until you click.</p>' +
+      '<p class="note">A bot drafts these from the school evidence. Nothing is marked sent until you approve.</p>' +
       '<label class="check"><input type="checkbox" id="asthma-toggle" ' + (state.asthma ? "checked" : "") + '><span>My child has asthma. Saved only on this device.</span></label>' +
+      '<label class="stack">Email for the alert log<input id="alert-email" type="email" placeholder="you@school.test" value="' + esc((pack.alert && pack.alert.email) || "") + '"></label>' +
       '<div class="actions">' +
-      '<button type="button" class="' + (on ? "dark" : "light") + '" id="act-alert">' + (on ? "Alert is on" : "Alert me") + "</button>" +
+      '<button type="button" class="dark" id="act-alert">Alert me</button>' +
       '<button type="button" class="light" id="act-records">Write a records letter</button>' +
       '<button type="button" class="light" id="act-504">Write a 504 letter</button>' +
-      '<button type="button" class="light" id="act-voice">' + (state.added.has(s.id) ? "Your voice is in" : "Escalate to School Committee") + "</button>" +
+      '<button type="button" class="light" id="act-voice">Escalate to School Committee</button>' +
       "</div>" +
-      (on ? '<div class="phone" id="phone"><p class="from">Healthy Schools · now</p><p>' + esc(alertCopy(s)) + '</p><p class="note">Email and text are not hooked up. This is the preview.</p>' + fb(s.id + ":alert") + "</div>" : "") +
+      draftBox(pack.alert, "act-alert-approve") +
+      draftBox(pack.escalate, "act-voice-approve") +
       '<p class="status">' + esc(countLine) + "</p>" +
       "</div>";
   }
@@ -458,41 +469,62 @@
     } else if (t.dataset.open) open(t.dataset.open);
     else if (t.dataset.fb) {
       state.feedback[t.dataset.fb] = t.dataset.v;
-      log("Feedback " + t.dataset.v + " on " + t.dataset.fb + ".");
-      renderPanel();
+      const schoolId = state.selected || "";
+      api("/api/feedback", { schoolId: schoolId, target: t.dataset.fb, verdict: t.dataset.v }).then(() => {
+        log("Feedback " + t.dataset.v + " saved.");
+        renderPanel();
+      }).catch(() => {
+        log("Feedback " + t.dataset.v + " kept on this page. The store did not answer.");
+        renderPanel();
+      });
     } else if (t.id === "panel-close") {
       state.selected = null;
       renderPanel();
     } else if (t.id === "act-alert") {
       const id = state.selected;
-      if (state.alerts.has(id)) state.alerts.delete(id);
-      else { state.alerts.add(id); log("Alert turned on for " + byId(id).name + ". Kept on this device."); }
-      renderPanel();
+      const email = (document.getElementById("alert-email") || {}).value || "";
+      api("/api/bots/alert", { schoolId: id, email: email, asthma: state.asthma }).then((d) => {
+        state.alerts.add(id);
+        rememberDraft(id, "alert", d, email);
+        log("Alert drafted for " + byId(id).name + ". Approve it to log the send.");
+        renderPanel();
+      }).catch((err) => { log(err.message); renderPanel(); });
+    } else if (t.id === "act-alert-approve") {
+      approveDraft(state.selected, "alert");
     } else if (t.id === "act-records" || t.id === "act-504") {
-      state.letterKind = t.id === "act-504" ? "504" : "records";
+      state.letterKind = t.id === "act-504" ? "plan504" : "records";
       const s = byId(state.selected);
-      document.getElementById("letter-title").textContent = state.letterKind === "504" ? "504 letter" : "Records letter";
-      document.getElementById("letter-body").innerText = state.letterKind === "504" ? planLetter(s) : recordsLetter(s);
-      document.getElementById("letter-note").textContent = "Review it. Send only if it still sounds like you.";
-      document.getElementById("letter").showModal();
+      api("/api/bots/letter", { schoolId: s.id, kind: state.letterKind }).then((d) => {
+        state.letterDraft = d;
+        document.getElementById("letter-title").textContent = state.letterKind === "plan504" ? "504 letter" : "Records letter";
+        document.getElementById("letter-body").innerText = d.body;
+        document.getElementById("letter-note").textContent = "Drafted with " + d.via + ". Approve to write the audit log. Nothing is emailed.";
+        document.getElementById("letter").showModal();
+      }).catch((err) => { log(err.message); renderPanel(); });
     } else if (t.id === "act-voice") {
       const id = state.selected;
-      if (!state.added.has(id)) {
-        state.added.add(id);
-        state.voices[id] = (state.voices[id] || 0) + 1;
-        state.status[id] = "submitted";
-        log("Anonymous voice added for " + byId(id).name + ". No name stored.");
-      }
-      renderPanel();
+      api("/api/bots/escalate", { schoolId: id }).then((d) => {
+        rememberDraft(id, "escalate", d);
+        log("Escalation drafted. Approve to log it.");
+        renderPanel();
+      }).catch((err) => { log(err.message); renderPanel(); });
+    } else if (t.id === "act-voice-approve") {
+      approveDraft(state.selected, "escalate");
     } else if (t.id === "act-draft") {
       const s = byId(state.selected);
-      state.work[s.id] = { step: "drafted", text: workText(s) };
-      log("Repair request drafted for " + s.name + ". Not submitted.");
-      renderPanel();
+      api("/api/bots/repair", { schoolId: s.id }).then((d) => {
+        state.work[s.id] = { step: "drafted", text: d.body, id: d.id, via: d.via };
+        log("Repair request drafted for " + s.name + ".");
+        renderPanel();
+      }).catch((err) => { log(err.message); renderPanel(); });
     } else if (t.id === "act-approve") {
-      state.work[state.selected].step = "approved";
-      log("Staff approved the repair draft for " + byId(state.selected).name + ".");
-      renderPanel();
+      const w = state.work[state.selected];
+      if (!w || !w.id) return;
+      api("/api/drafts/" + w.id + "/approve").then(() => {
+        w.step = "sent";
+        log("Repair request approved and logged.");
+        renderPanel();
+      }).catch((err) => { log(err.message); renderPanel(); });
     } else if (t.id === "act-submit") {
       state.work[state.selected].step = "submitted";
       log("Repair request submitted to facilities for " + byId(state.selected).name + ".");
@@ -529,10 +561,15 @@
   });
 
   document.getElementById("letter-send").addEventListener("click", () => {
-    const s = byId(state.selected);
-    log((state.letterKind === "504" ? "504 letter" : "Records letter") + " sent by the parent for " + (s ? s.name : "a school") + ". Delivery is not hooked up in this draft.");
-    document.getElementById("letter-note").textContent = "Sent from this draft. No email left this browser.";
-    renderPanel();
+    const draft = state.letterDraft;
+    if (!draft) return;
+    api("/api/drafts/" + draft.id + "/approve").then(() => {
+      document.getElementById("letter-note").textContent = "Approved and written to the audit log. Nothing was emailed.";
+      log("Letter approved and logged.");
+      renderPanel();
+    }).catch((err) => {
+      document.getElementById("letter-note").textContent = err.message;
+    });
   });
 
   const q = document.getElementById("q");
@@ -550,7 +587,37 @@
     box.innerHTML = hits.map((s) => '<button type="button" data-open="' + esc(s.id) + '">' + esc(s.name) + "<br><small>" + esc(s.district || s.neighborhood || "") + "</small></button>").join("") || '<p class="note">No school with that name.</p>';
   });
 
-  Promise.all([fetch("schools.json").then((r) => r.json()), fetch("thresholds.json").then((r) => r.json())]).then((pair) => {
+  function api(path, body) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    }).then((res) => res.ok ? res.json() : res.text().then((t) => Promise.reject(new Error(t || "The server did not answer"))));
+  }
+  function rememberDraft(schoolId, slot, draft, email) {
+    state.serverDrafts[schoolId] = state.serverDrafts[schoolId] || {};
+    draft.kind = slot;
+    if (email) draft.email = email;
+    state.serverDrafts[schoolId][slot] = draft;
+  }
+  function approveDraft(schoolId, slot) {
+    const draft = (state.serverDrafts[schoolId] || {})[slot];
+    if (!draft) return;
+    api("/api/drafts/" + draft.id + "/approve").then((res) => {
+      draft.status = res.status;
+      if (slot === "escalate") {
+        state.added.add(schoolId);
+        state.voices[schoolId] = (state.voices[schoolId] || 0) + 1;
+        state.status[schoolId] = "submitted";
+      }
+      log("Approved and logged.");
+      renderPanel();
+    }).catch((err) => { log(err.message); renderPanel(); });
+  }
+  Promise.all([
+    fetch("/api/schools").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("schools.json").then((r) => r.json())),
+    fetch("/api/thresholds").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("thresholds.json").then((r) => r.json()))
+  ]).then((pair) => {
     DATA = pair[0];
     T = pair[1];
     bootMap();
