@@ -253,7 +253,13 @@
       counts[t.tier] += 1;
       const real = t.heatSevere || t.heatWatch || t.airSevere || t.airWatch || t.asthmaSevere || t.asthmaWatch || t.waterSevere || (s.water && s.water.state === "issue");
       const tier = !real && (!s.air && !s.heat || t.data) ? "unsure" : t.tier;
-      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: tier, kinds: t.severeKinds, name: s.name, dim: outside && (state.mode === "builder" || !!state.showOthers), selected: s.id === state.selected });
+      const kinds = [];
+      if (t.heatSevere || t.heatWatch) kinds.push("heat");
+      if (t.airSevere || t.airWatch) kinds.push("air");
+      if (t.asthmaSevere || t.asthmaWatch) kinds.push("asthma");
+      if (t.waterSevere || t.waterWatch) kinds.push("water");
+      if (s.buildbps) kinds.push("old-inspection");
+      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: tier, kinds: kinds, name: s.name, dim: outside && (state.mode === "builder" || !!state.showOthers), selected: s.id === state.selected });
     });
     MapStyle.setSchools(placed, state.mode, open);
     document.getElementById("count").textContent = list.length + " schools · " + counts.green + " green · " + counts.yellow + " watch · " + counts.severe + " severe";

@@ -222,6 +222,19 @@ window.MapStyle = (function () {
     return '<img class="' + cls + '" src="' + webp + '" width="' + w + '" height="' + h + '" alt="" onerror="this.onerror=null;this.src=\'' + png + '\'">';
   }
 
+  function issueBadges(state, kinds) {
+    if (state !== "watch" && state !== "action") return "";
+    const allowed = ["heat", "air", "asthma", "water", "old-inspection"];
+    const ids = [];
+    (kinds || []).forEach((id) => { if (allowed.indexOf(id) >= 0 && ids.indexOf(id) < 0) ids.push(id); });
+    if (!ids.length) return "";
+    const shown = ids.slice(0, 2);
+    const extra = ids.length - shown.length;
+    const imgs = shown.map((id) => markerImg("ks-badge ks-badge--" + id, "badges/96/" + id + ".webp", "badges/96/" + id + ".png", 22, 22)).join("");
+    const more = extra ? '<span class="ks-badge-more">+' + extra + "</span>" : "";
+    return '<span class="ks-badges" aria-hidden="true">' + imgs + more + "</span>";
+  }
+
   function pin(tier, kinds, name, zoom, dim, selected, id) {
     const el = document.createElement("button");
     el.type = "button";
@@ -232,12 +245,9 @@ window.MapStyle = (function () {
     el.title = safe;
     el.setAttribute("aria-label", dim ? safe + ", not one of your schools" : safe);
     if (dim) el.disabled = true;
-    const badge = tier === "severe" && kinds && kinds[0]
-      ? '<span class="kz-badge">' + (ICONS[kinds[0]] || "") + "</span>"
-      : "";
     const face = markerImg("ks-marker-building", "markers/128/" + state + ".webp", "markers/128/" + state + ".png", 44, 44);
     const shadow = markerImg("ks-marker-shadow", "markers/shadow.webp", "markers/shadow.png", 36, 12);
-    el.innerHTML = '<span class="ks-marker-ring" aria-hidden="true"></span>' + shadow + face + badge + '<span class="kz-name">' + safe + "</span>";
+    el.innerHTML = '<span class="ks-marker-ring" aria-hidden="true"></span>' + shadow + face + issueBadges(state, kinds) + '<span class="kz-name">' + safe + "</span>";
     return el;
   }
 

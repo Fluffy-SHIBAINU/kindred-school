@@ -313,6 +313,70 @@ button.kz.ks-marker::before {
   .ks-marker--selected .ks-marker-building { transform: scale(1.15); }
 }
 .key-line summary img.ks-legend { width: 22px; height: 22px; object-fit: contain; }
+.ks-badges {
+  position: absolute;
+  top: -6px;
+  right: -10px;
+  display: flex;
+  align-items: center;
+  z-index: 4;
+  pointer-events: none;
+}
+.ks-badge {
+  width: 22px;
+  height: 22px;
+  display: block;
+  margin-left: -6px;
+  position: relative;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+.ks-badge:first-child { margin-left: 0; }
+.ks-badge-more {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin-left: -6px;
+  border-radius: 999px;
+  background: #fffaf2;
+  border: 1.5px solid #2a2440;
+  color: #2a2440;
+  font: 700 9px/15px "Inter Tight", "Inter", "Segoe UI", sans-serif;
+  text-align: center;
+  box-shadow: 0 2px 4px rgba(42,36,64,.12);
+  pointer-events: none;
+}
+.ks-badge--heat { animation: ks-badge-heat 2s ease-in-out infinite; }
+@keyframes ks-badge-heat {
+  0%, 100% { transform: rotate(0deg) translateY(0) scale(1); }
+  35%      { transform: rotate(-6deg) translateY(-1px) scale(1.06); }
+  70%      { transform: rotate(5deg) translateY(-2px) scale(1.04); }
+}
+.ks-badge--air { animation: ks-badge-air 2.2s ease-in-out infinite; }
+@keyframes ks-badge-air {
+  0%, 100% { transform: translateX(0); opacity: 1; }
+  50%      { transform: translateX(3px); opacity: .72; }
+}
+.ks-badge--asthma { animation: ks-badge-asthma 2s ease-in-out infinite; }
+@keyframes ks-badge-asthma {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  30%      { transform: rotate(-9deg) translateY(-1px); }
+  55%      { transform: rotate(7deg) translateY(0); }
+}
+.ks-badge--water { animation: ks-badge-water 2s ease-in-out infinite; }
+@keyframes ks-badge-water {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  60%      { transform: translateY(3px) scale(0.9, 1.12); }
+  78%      { transform: translateY(0) scale(1.08, 0.9); }
+}
+.ks-badge--old-inspection { animation: ks-badge-tick 2s ease-in-out infinite; }
+@keyframes ks-badge-tick {
+  0%, 100% { transform: rotate(-8deg); }
+  50%      { transform: rotate(8deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ks-badge { animation: none !important; }
+}
 .kz svg, .kz path, .kz-hit { pointer-events: auto; }
 .kz-ring { position: absolute; width: 34px; height: 34px; border-radius: 50%; border: 2px solid #E07A6A; animation: kzRing 2s ease-out infinite; pointer-events: none; }
 @keyframes kzRing { to { transform: scale(1.6); opacity: 0; } }
