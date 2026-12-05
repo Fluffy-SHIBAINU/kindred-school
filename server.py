@@ -1155,11 +1155,11 @@ def human_rule(rule):
     lower = text.lower()
     for key, label in words.items():
         if lower.startswith(key):
-            text = label + text[len(key):]
-            break
-    else:
-        text = text[:1].upper() + text[1:]
-    return text
+            rest = text[len(key):].strip()
+            if rest:
+                return label + " at " + rest
+            return label
+    return text[:1].upper() + text[1:]
 
 
 def present_proposal(row):
@@ -1194,7 +1194,7 @@ def present_proposal(row):
         "after": row["after"],
         "status": row["status"],
         "status_label": status_label,
-        "reason": row["reason"],
+        "reason": human_rule(row["reason"]) if row["reason"] and ("_" in row["reason"] or re.search(r"\d+\s*F\b", row["reason"], re.I)) else (row["reason"] or ""),
         "source": source,
         "bot_name": bot_name,
         "rule": human_rule(row["rule"] or ""),
@@ -2366,7 +2366,7 @@ class CareSend(BaseModel):
 
 
 def clock_now():
-    return datetime.now().strftime("%I:%M %p").lstrip("0")
+    return iso_now()
 
 
 def care_letter(action, school, evidence_text, role):
@@ -2543,10 +2543,11 @@ def send_care(request_id: int, body: CareSend | None = None):
         if cur.rowcount != 1:
             return public_care(row)
         role = row["role"] if (row["role"] or "") in ("parent", "school", "builder", "admin") else "parent"
-        audit(role, "sent", f"Sent #{request_id}", conn=conn)
-        add_notification(role, row["school_code"], None, f"{school_name}: {row['title'] or 'request'} is sent", f"Sent #{request_id}", conn=conn)
+        title = status_sentence(school_name, row["title"] or "This request", "sent")
+        audit(role, "sent", f"#{request_id} {title}", conn=conn)
+        add_notification(role, row["school_code"], None, title, title, conn=conn)
         if role != "admin":
-            add_notification("admin", row["school_code"], None, f"{school_name}: {row['title'] or 'request'} is sent", f"Sent #{request_id}", conn=conn)
+            add_notification("admin", row["school_code"], None, title, title, conn=conn)
         if mailer.send_mode() != "live":
             enqueue_job("care_reply", request_id, float(os.environ.get("CARE_REPLY_SECONDS") or "10"), conn=conn)
         mark_id = None
@@ -2711,7 +2712,10 @@ def reply_care(request_id):
         row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
     if not row or row["status"] != "sent":
         return None
-    saved = transition_care(request_id, "responded", "system", f"Reply on #{request_id}")
+    school = find_school(row["school_code"])
+    school_name = (school or {}).get("name") or row["school_code"]
+    reply_line = status_sentence(school_name, row["title"] or "this request", "responded")
+    saved = transition_care(request_id, "responded", "system", reply_line)
     who = row["recipient"] or "the recipient"
     note = (
         f"Thank you. We received the {(row['title'] or 'request').lower()} "
@@ -2731,9 +2735,7 @@ def reply_care(request_id):
             times = {}
         thread.append({"from": who, "at": times.get("responded") or clock_now(), "text": note})
         conn.execute("UPDATE care_requests SET thread=? WHERE id=?", (json.dumps(thread), request_id))
-    school = find_school(row["school_code"])
-    school_name = (school or {}).get("name") or row["school_code"]
-    add_notice(f"{school_name} replied to your request", request_id)
+    add_notice(reply_line, request_id)
     sent = latest_message(str(request_id))
     if sent and sent["status"] == "sent":
         simulate_message_reply(sent["id"], notify=False)
@@ -3099,14 +3101,14 @@ def status_sentence(school_name, title, to_status):
 
 def notify_status(row, to_status, role, detail=""):
     request_id = row["id"]
-    note = detail or f"Request {request_id} was updated"
-    if f"#{request_id}" not in note:
-        note = f"#{request_id} {note}"
-    audit(role, to_status, note)
     school = find_school(row["school_code"])
     school_name = (school or {}).get("name") or row["school_code"]
     title = status_sentence(school_name, row["title"] or "This request", to_status)
-    add_notification(row["role"] or "parent", row["school_code"], None, title, public_copy(detail or title))
+    note = detail or title
+    if f"#{request_id}" not in note:
+        note = f"#{request_id} {note}"
+    audit(role, to_status, note)
+    add_notification(row["role"] or "parent", row["school_code"], None, title, title)
 
 
 def transition_care(request_id, to_status, role, detail=""):
@@ -3202,8 +3204,10 @@ def assign_care(request_id: int, body: RoleIn | None = None):
             raise HTTPException(409, "This request is already closed.")
         school = find_school(row["school_code"])
         school_name = (school or {}).get("name") or row["school_code"]
-        audit(role, "assigned", f"Assigned {builder} for request #{request_id} at {school_name}.", conn=conn)
-        add_notification("builder", row["school_code"], None, f"You were assigned {row['title'] or 'a job'} at {school_name}", row["title"] or "", conn=conn)
+        assigned_line = status_sentence(school_name, row["title"] or "This request", "assigned")
+        audit(role, "assigned", f"#{request_id} {assigned_line}", conn=conn)
+        add_notification(row["role"] or "parent", row["school_code"], None, assigned_line, assigned_line, conn=conn)
+        add_notification("builder", row["school_code"], None, f"You were assigned {row['title'] or 'a job'} at {school_name}", assigned_line, conn=conn)
     return public_care(load_care(request_id))
 
 

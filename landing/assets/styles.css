@@ -31,7 +31,7 @@ button{font:inherit;color:inherit}
 .topnav{display:flex;align-items:center;gap:6px;background:rgba(255,250,240,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:6px;border-radius:999px;box-shadow:0 4px 18px rgba(120,80,20,.12)}
 .topnav a{font:500 14px/1 var(--ui);text-decoration:none;padding:9px 12px;border-radius:999px}
 .topnav a:hover{background:rgba(255,197,49,.25)}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--coral);color:#fff!important;text-decoration:none;
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#c2412d;color:#fff!important;text-decoration:none;
   font:600 16px/1 var(--ui);padding:15px 22px;border-radius:999px;box-shadow:0 8px 22px rgba(236,75,55,.28);transition:transform .2s}
 .btn:hover{transform:translateY(-2px)}
 .btn-small{padding:10px 14px!important;font-size:14px!important;box-shadow:none}
@@ -77,7 +77,7 @@ button{font:inherit;color:inherit}
 .findbar:hover{transform:translateY(-2px);box-shadow:0 18px 44px rgba(140,90,20,.28),0 0 0 4px rgba(255,197,49,.7)}
 .findbar svg{width:22px;height:22px;color:var(--coral);flex:none}
 .findbar span:first-of-type{flex:1}
-.findbar-go{background:var(--coral);color:#fff;font-weight:600;font-size:16px;padding:13px 20px;border-radius:999px;white-space:nowrap}
+.findbar-go{background:#c2412d;color:#fff;font-weight:600;font-size:16px;padding:13px 20px;border-radius:999px;white-space:nowrap}
 .watch{display:inline-flex;align-items:center;gap:10px;margin-top:18px;font:600 16px/1 var(--ui);text-decoration:none;padding:10px 4px}
 .play{width:34px;height:34px;border-radius:50%;background:#fff;box-shadow:0 6px 16px rgba(0,0,0,.12);position:relative}
 .play::after{content:"";position:absolute;left:13px;top:10px;border-left:11px solid var(--coral);border-top:7px solid transparent;border-bottom:7px solid transparent}
@@ -203,7 +203,7 @@ html:not(.cine) .bg-gray{display:none}
 .stat{background:#fff;border-radius:22px;padding:22px;box-shadow:0 10px 26px rgba(140,90,20,.1)}
 .stat b{display:block;font:700 clamp(32px,3.6vw,46px)/1 var(--serif);color:var(--coral)}
 .stat span{display:block;margin-top:6px;color:var(--ink-soft);font-size:15px}
-.proof-src{grid-column:1/-1;margin:4px 0 0;font-size:13px;color:#8b8799;text-align:center}
+.proof-src{grid-column:1/-1;margin:4px 0 0;font-size:13px;color:#5c5870;text-align:center}
 
 /* FINAL */
 .final{text-align:center;padding:clamp(70px,10vw,130px) 22px;background:radial-gradient(70% 80% at 50% 100%,#c9f0d6 0%,var(--cream) 70%)}

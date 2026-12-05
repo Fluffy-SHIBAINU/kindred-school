@@ -429,6 +429,33 @@ def test_trade_message_edit_assign_and_quote_edges():
     assert server.kindred_credit("Grok Bot · KS Escalation Repair") == "Kindred AI Bot"
 
 
+def test_notifications_use_sentences_and_rules_read_clearly():
+    saved = server.create_care(server.CareIn(school_code="BPS-107", action="air_check", role="parent"))
+    sent = server.send_care(saved["id"], server.CareSend(draft="Please check the air.", subject="Air"))
+    assert "Z" in (sent["step_times"].get("sent") or "")
+    with server.db() as conn:
+        notes = conn.execute(
+            "SELECT role, title, preview FROM notifications ORDER BY id DESC"
+        ).fetchall()
+    titles = [row["title"] for row in notes]
+    previews = [row["preview"] for row in notes]
+    assert any("was sent" in title for title in titles)
+    assert not any(title.endswith("is sent") for title in titles)
+    assert not any(preview.startswith("Sent #") for preview in previews)
+    assigned = server.assign_care(saved["id"], server.RoleIn(role="admin", builder="Example Builder"))
+    assert assigned["status"] == "assigned"
+    with server.db() as conn:
+        roles = [row["role"] for row in conn.execute(
+            "SELECT role, title FROM notifications WHERE title LIKE ?",
+            ("%assigned%",),
+        ).fetchall()]
+    assert "parent" in roles
+    sentence = server.status_sentence("Hernandez", "New air check", "responded")
+    assert "replied" in sentence
+    assert "Reply on #" not in sentence
+    assert server.human_rule("heat_severe 85F") == "Severe heat at 85°F"
+
+
 def test_admin_inbox_groups_by_school():
     server.create_care(server.CareIn(school_code="BPS-107", action="records", role="parent"))
     server.create_care(server.CareIn(school_code="BPS-106", action="inspection", role="school"))
