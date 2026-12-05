@@ -42,6 +42,13 @@
     }
   } catch (e) { /* private mode */ }
   try { state.showOthers = localStorage.getItem("hs-show-others") === "1"; } catch (e) { /* private mode */ }
+  const earlyParams = new URLSearchParams(location.search);
+  const earlyHash = new URLSearchParams((location.hash || "").replace(/^#/, ""));
+  const earlyRole = earlyParams.get("role") || earlyHash.get("role");
+  if (earlyRole === "parent" || earlyRole === "school" || earlyRole === "admin" || earlyRole === "builder") {
+    state.mode = earlyRole;
+    hadSavedRole = true;
+  }
   if (!state.scope.parent.length && state.childSchool) state.scope.parent = [state.childSchool];
   if (!state.scope.school.length && state.mySchool) state.scope.school = [state.mySchool];
 
@@ -679,13 +686,13 @@
     if (!cards.length) return "";
     const need = cards.filter((c) => c.level === "bad").length;
     const count = need === 1 ? "1 issue needs action" : need + " issues need action";
-    const dots = cards.map((_, i) => '<button type="button" class="dot" data-dot="' + i + '" aria-label="Card ' + (i + 1) + '"></button>').join("");
+    const dots = cards.map((_, i) => '<button type="button" class="dot" role="tab" data-dot="' + i + '" aria-selected="false" aria-label="Card ' + (i + 1) + '"></button>').join("");
     const label = head
       ? '<span class="car-name">' + esc(head.name) + "</span>" + head.pill
       : "<p>" + count + "</p>";
     return '<div class="carousel-head"><button type="button" data-car="prev" aria-label="Previous card">‹</button><div class="car-title">' + label + '</div><button type="button" data-car="next" aria-label="Next card">›</button></div>' +
       '<div class="carousel" id="issue-carousel" tabindex="0">' + cards.map((c) => c.html).join("") + "</div>" +
-      '<div class="dots" role="tablist">' + dots + "</div>";
+      '<div class="dots" role="tablist" aria-label="Issue cards">' + dots + "</div>";
   }
   function parentSuggestion(s) {
     const tone = tierOf(s);
@@ -778,7 +785,7 @@
     const menu = document.getElementById("bell-menu");
     if (!menu || menu.hidden) return;
     menu.innerHTML = NOTICES.length
-      ? NOTICES.slice(0, 8).map((item) => '<button type="button" class="bell-row" data-note="' + esc(item.id) + '" data-message="' + esc(item.message_id) + '"><strong>' + esc(item.title) + "</strong><small>" + esc(item.created_at || "") + "</small><span>" + esc(item.preview || "") + "</span></button>").join("")
+      ? NOTICES.slice(0, 8).map((item) => '<button type="button" class="bell-row" data-note="' + esc(item.id) + '" data-message="' + esc(item.message_id) + '"><strong>' + esc(item.title) + "</strong><small>" + esc(shortTime(item.created_at || "")) + "</small><span>" + esc(item.preview || "") + "</span></button>").join("")
       : "<p>No updates yet.</p>";
   }
   function refreshCare() {
@@ -798,23 +805,21 @@
       if (state.mode === "builder") loadBuilderCare();
     }).catch(() => {});
   }
+  const CARE_ACTION_LABELS = {
+    approve: "Approve priority",
+    assign: "Assign builder",
+    reply: "Reply",
+    close: "Close",
+    accept: "Accept quote",
+    reject: "Reject quote"
+  };
   function adminCareActions(item) {
-    const buttons = [];
-    const status = item.status;
-    if (status === "sent" || status === "responded" || status === "assigned" || status === "in_progress") {
-      buttons.push({ act: "care-approve", request: item.id, label: "Approve priority" });
-    }
-    if (status === "drafting" || status === "sent" || status === "responded") {
-      buttons.push({ act: "care-assign", request: item.id, label: "Assign builder" });
-    }
-    if (status === "sent") buttons.push({ act: "care-reply", request: item.id, label: "Reply" });
-    const hasQuote = item.quote_status === "pending" && (item.quote_amount || item.quote_note);
-    if (hasQuote && item.builder && (status === "assigned" || status === "in_progress")) {
-      buttons.push({ act: "care-accept", request: item.id, label: "Accept quote" });
-      buttons.push({ act: "care-reject", request: item.id, label: "Reject quote" });
-    }
-    if (status !== "done") buttons.push({ act: "care-close", request: item.id, label: "Close" });
-    return buttons;
+    const names = item.actions || [];
+    return names.filter((name) => CARE_ACTION_LABELS[name]).map((name) => ({
+      act: name === "accept" ? "care-accept" : name === "reject" ? "care-reject" : "care-" + name,
+      request: item.id,
+      label: CARE_ACTION_LABELS[name]
+    }));
   }
   function loadAdminInbox() {
     const el = document.getElementById("admin-inbox");
@@ -880,7 +885,9 @@
     if (!value || Number.isNaN(date.getTime())) return "";
     const diff = Date.now() - date.getTime();
     if (diff >= 0 && diff < 60000) return "Just now";
-    if (diff >= 0 && diff < 3600000) return Math.round(diff / 60000) + " min ago";
+    if (diff >= 0 && diff < 3600000) return Math.max(1, Math.round(diff / 60000)) + " min ago";
+    const sameDay = date.toDateString() === new Date().toDateString();
+    if (sameDay) return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
     return date.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   }
   function ordinal(value) {
@@ -894,7 +901,7 @@
   function gradeLabel(grades) {
     const raw = String(grades || "").trim();
     if (!raw) return "";
-    const names = { PK: "Pre-K", KG: "K", KF: "K", K0: "K0", K1: "K1", K2: "K2" };
+    const names = { PK: "Pre-K", KG: "K", KF: "K", K0: "K", K1: "K", K2: "K" };
     for (let i = 1; i <= 12; i += 1) names[String(i).padStart(2, "0")] = String(i);
     if (/^[A-Z0-9]{1,2}([,\-][A-Z0-9]{1,2})+$/i.test(raw)) {
       const parts = raw.split(/[,\-]/).map((part) => names[part.toUpperCase()] || part);
@@ -1277,7 +1284,7 @@
         (p.reason ? '<p class="note">' + esc(p.reason) + "</p>" : "") +
         (p.status === "pending"
           ? '<div class="actions"><button type="button" class="dark" data-learn="' + esc(p.id) + '">Approve</button><button type="button" class="light" data-reject="' + esc(p.id) + '">Reject</button></div>'
-          : '<p class="note">' + esc(p.status) + "</p>")
+          : '<p class="note">' + esc(p.status_label || (p.status ? p.status.charAt(0).toUpperCase() + p.status.slice(1) : "")) + "</p>")
       ).join("")
       : "<p>Nothing proposed yet.</p>";
     return '<div class="block"><h3>Kindred AI Bots</h3>' + body + "</div>";
@@ -1391,7 +1398,9 @@
       const step = card.getBoundingClientRect().width + 8;
       const index = Math.round(scroller.scrollLeft / Math.max(step, 1));
       document.querySelectorAll("[data-dot]").forEach((dot) => {
-        dot.setAttribute("aria-current", String(Number(dot.dataset.dot) === index));
+        const on = Number(dot.dataset.dot) === index;
+        dot.setAttribute("aria-selected", String(on));
+        dot.setAttribute("aria-current", String(on));
       });
     };
     scroller.addEventListener("scroll", sync, { passive: true });
@@ -1469,12 +1478,23 @@
     renderRank();
   }
 
-  function rememberPlace() {
-    const school = state.selected ? "school=" + encodeURIComponent(state.selected) : "";
-    const next = "#" + [school, "role=" + encodeURIComponent(state.mode || "parent")].filter(Boolean).join("&");
-    if (location.hash !== next) history.replaceState(null, "", next);
+  function placeUrl() {
+    const params = new URLSearchParams(location.search);
+    if (state.mode) params.set("role", state.mode);
+    if (state.selected) params.set("school", state.selected);
+    else params.delete("school");
+    const query = params.toString();
+    return location.pathname + (query ? "?" + query : "") + location.hash;
   }
-  function open(id) {
+  function rememberPlace(push) {
+    const next = placeUrl();
+    const current = location.pathname + location.search + location.hash;
+    if (next === current) return;
+    const data = { school: state.selected, role: state.mode };
+    if (push) history.pushState(data, "", next);
+    else history.replaceState(data, "", next);
+  }
+  function open(id, push) {
     const s = byId(id);
     if (!s) return;
     const box = document.getElementById("hits");
@@ -1485,7 +1505,7 @@
     MapStyle.flyTo(s.lat, s.lon);
     renderPanel();
     renderRank();
-    rememberPlace();
+    rememberPlace(push !== false);
   }
 
   function loadLearned() {
@@ -1507,7 +1527,7 @@
         (p.reason ? "<p class=\"note\">" + esc(p.reason) + "</p>" : "") +
         (p.status === "pending"
           ? '<div class="actions"><button type="button" class="dark" data-learn="' + esc(p.id) + '">Approve</button><button type="button" class="light" data-reject="' + esc(p.id) + '">Reject</button></div>'
-          : '<p class="note">' + esc(p.status) + "</p>")
+          : '<p class="note">' + esc(p.status_label || (p.status ? p.status.charAt(0).toUpperCase() + p.status.slice(1) : "")) + "</p>")
       ).join("");
     }).catch(() => { el.textContent = "The learning log is not reachable."; });
   }
@@ -1605,6 +1625,49 @@
       if (ev.target === whoDlg && hadSavedRole) whoDlg.close();
     });
   }
+  window.addEventListener("popstate", () => {
+    const params = new URLSearchParams(location.search);
+    const role = params.get("role");
+    if (role === "parent" || role === "school" || role === "admin" || role === "builder") state.mode = role;
+    const school = params.get("school");
+    if (school && byId(school)) open(school, false);
+    else {
+      state.hidePanel = true;
+      state.selected = null;
+      renderPanel();
+      paintChrome();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const bell = document.getElementById("bell-menu");
+    if (bell && !bell.hidden) {
+      bell.hidden = true;
+      const button = document.getElementById("bell");
+      if (button) button.setAttribute("aria-expanded", "false");
+      return;
+    }
+    const panel = document.getElementById("panel");
+    if (panel && !panel.hidden) {
+      state.hidePanel = true;
+      renderPanel();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    const bell = document.getElementById("bell-menu");
+    const wrap = document.querySelector(".bell-wrap");
+    if (bell && !bell.hidden && wrap && !wrap.contains(event.target)) {
+      bell.hidden = true;
+      const button = document.getElementById("bell");
+      if (button) button.setAttribute("aria-expanded", "false");
+    }
+    const panel = document.getElementById("panel");
+    const map = document.getElementById("map");
+    if (panel && !panel.hidden && map && map.contains(event.target)) {
+      state.hidePanel = true;
+      renderPanel();
+    }
+  });
   document.body.addEventListener("click", (event) => {
     const t = event.target.closest("button");
     if (!t) return;
@@ -2228,8 +2291,13 @@
       try { localStorage.setItem("hs-role", asked); } catch (e) { /* private mode */ }
     }
     bootMap();
-    const hashSchool = place.get("school");
-    if (hashSchool && byId(hashSchool)) open(hashSchool);
+    const boot = document.getElementById("boot");
+    if (boot) boot.hidden = true;
+    const query = new URLSearchParams(location.search);
+    const requestId = query.get("request");
+    const request = requestId ? (CARE || []).find((item) => String(item.id) === String(requestId)) : null;
+    const schoolId = (request && request.school_code) || query.get("school") || place.get("school");
+    if (schoolId && byId(schoolId)) open(schoolId, false);
     loadLearned();
     refreshCare();
     setInterval(refreshCare, 4000);
@@ -2238,6 +2306,8 @@
     else fitScope();
     window.HSAPP = { open: open, state: state, tierOf: tierOf, schools: schools };
   }).catch(() => {
+    const boot = document.getElementById("boot");
+    if (boot) boot.hidden = true;
     document.getElementById("count").textContent = "The school file did not load.";
   });
 })();

@@ -276,7 +276,10 @@ window.MapStyle = (function () {
     const el = document.createElement("button");
     el.type = "button";
     el.className = "kz-cluster kz-" + tier;
+    const label = count === 1 ? "1 school" : count + " schools";
     el.textContent = String(count);
+    el.setAttribute("aria-label", label);
+    el.title = label;
     return el;
   }
 
