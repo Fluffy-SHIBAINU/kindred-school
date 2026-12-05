@@ -509,7 +509,7 @@
       (status ? '<p class="status-line">' + esc(status) + "</p>" : "") +
       (why ? "<p>" + esc(why) + "</p>" : "") +
       (state.banner ? '<p class="note">' + esc(state.banner) + "</p>" : "") +
-      (body || "");
+      ((body || "").indexOf("issue-carousel") >= 0 ? (body || "") : '<div class="panel-scroll">' + (body || "") + "</div>");
   }
   function approveCard(issue) {
     return '<p class="draft">' + esc(issue.draft) + "</p>" + photoHtml(issue) +
@@ -755,6 +755,48 @@
       renderBellMenu();
       const changed = CARE.some((item) => before[item.id] && before[item.id] !== item.status);
       if (changed) renderPanel();
+      if (state.mode === "admin") loadAdminInbox();
+      if (state.mode === "builder") loadBuilderCare();
+    }).catch(() => {});
+  }
+  function loadAdminInbox() {
+    const el = document.getElementById("admin-inbox");
+    if (!el) return;
+    fetch("/api/admin/inbox").then((r) => r.ok ? r.json() : { schools: [] }).then((data) => {
+      const schools = data.schools || [];
+      el.innerHTML = "<h3>Inbox</h3>" + (schools.length ? schools.slice(0, 4).map((group) =>
+        "<p><strong>" + esc(group.school_name || group.school_code) + "</strong></p>" +
+        (group.requests || []).slice(0, 3).map((item) =>
+          "<p>" + esc(item.title) + " <span class=\"note\">" + esc(item.status) + "</span></p>" +
+          pilotButtons([
+            { act: "care-approve", request: item.id, label: "Approve priority" },
+            { act: "care-assign", request: item.id, label: "Assign builder" },
+            { act: "care-reply", request: item.id, label: "Reply" },
+            { act: "care-accept", request: item.id, label: "Accept quote" },
+            { act: "care-reject", request: item.id, label: "Reject quote" },
+            { act: "care-close", request: item.id, label: "Close" }
+          ])
+        ).join("")
+      ).join("") : "<p class=\"note\">No requests yet.</p>");
+    }).catch(() => {});
+  }
+  function loadBuilderCare() {
+    fetch("/api/builder/jobs").then((r) => r.ok ? r.json() : { open: [], assigned: [] }).then((data) => {
+      state.careJobs = data;
+      const el = document.getElementById("builder-care");
+      if (!el) return;
+      const jobs = (data.assigned || []).concat(data.open || []).filter((job) => job.status !== "done");
+      el.innerHTML = jobs.length ? jobs.slice(0, 4).map((job) =>
+        "<p><strong>" + esc(job.title) + "</strong> <span class=\"note\">" + esc(job.school_name || "") + " · " + esc(job.status) + "</span></p>" +
+        "<label class=\"note\">Amount<input id=\"quote-amount-" + esc(job.id) + "\" value=\"" + esc(job.quote_amount || "") + "\"></label>" +
+        "<label class=\"note\">Date<input id=\"quote-date-" + esc(job.id) + "\" value=\"" + esc(job.quote_date || "") + "\"></label>" +
+        "<label class=\"note\">Note<textarea id=\"quote-note-" + esc(job.id) + "\">" + esc(job.quote_note || "") + "</textarea></label>" +
+        pilotButtons([
+          { act: "care-quote", request: job.id, label: "Write a quote" },
+          { act: "care-progress", request: job.id, label: "Mark in progress" },
+          { act: "care-done", request: job.id, label: "Mark done" }
+        ])
+      ).join("") : "<p class=\"note\">Assigned and open quotes show up here.</p>";
     }).catch(() => {});
   }
   function shortTime(value) {
@@ -1135,6 +1177,7 @@
       requests.length ? "Open requests are waiting" : "Nothing is waiting on you",
       focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first.",
       adminButtons(focus) + learnedBlock() +
+      '<div class="block inbox-scroll" id="admin-inbox"><h3>Inbox</h3><p class="note">Loading requests…</p></div>' +
       '<div class="block"><h3>Top 10 riskiest schools</h3>' + list + "</div>" +
       '<div class="block"><h3>Oldest open requests</h3>' + reqs + "</div>"
     );
@@ -1188,7 +1231,8 @@
     const quote = !state.quoteDraft ? "" : state.quoteDraft.status === "sent"
       ? '<article class="verdict"><p class="note">Drafted by Kindred AI Bot</p><p><strong>' + esc(state.quoteDraft.subject || "") + '</strong></p><p class="draft">' + esc(state.quoteDraft.body || "") + "</p>" + pilotButtons([{ act: "quote-resend", label: "Edit & resend" }]) + "</article>"
       : '<article class="verdict"><p class="note">Drafted by Kindred AI Bot</p><label class="note">Subject<input id="quote-subject" value="' + esc(state.quoteDraft.subject || "") + '"></label><label class="note">Quote<textarea id="quote-body">' + esc(state.quoteDraft.body || "") + "</textarea></label>" + pilotButtons([{ act: "quote-save", label: "Save" }, { act: "quote-send", label: "Approve & send", suggest: true }]) + "</article>";
-    const lists = quote + '<div class="block"><h3>Assigned</h3>' + (assigned.map((job) => jobCard(job, false)).join("") || "<p>No assigned job yet.</p>") + "</div>" +
+    const lists = quote + '<div class="block inbox-scroll" id="builder-care"><h3>Quotes</h3><p class="note">Loading jobs…</p></div>' +
+      '<div class="block"><h3>Assigned</h3>' + (assigned.map((job) => jobCard(job, false)).join("") || "<p>No assigned job yet.</p>") + "</div>" +
       '<div class="block"><h3>Open jobs</h3>' + (open.map((job) => jobCard(job, true)).join("") || "<p>No open job yet.</p>") + "</div>";
     const picked = state.selected ? byId(state.selected) : null;
     if (picked) {
@@ -1826,6 +1870,27 @@
       const body = (document.getElementById("quote-body") || {}).value || draft.body;
       const path = act === "quote-send" ? "/api/messages/" + draft.id + "/send" : "/api/messages/" + draft.id;
       api(path, { subject: subject, body: body }).then((message) => { state.quoteDraft = message; renderPanel(); refreshCare(); });
+      return;
+    }
+    if (act === "care-approve" || act === "care-assign" || act === "care-reply" || act === "care-close" || act === "care-accept" || act === "care-reject") {
+      const path = {
+        "care-approve": "approve",
+        "care-assign": "assign",
+        "care-reply": "reply",
+        "care-close": "close",
+        "care-accept": "quote/accept",
+        "care-reject": "quote/reject"
+      }[act];
+      api("/api/care/" + t.dataset.request + "/" + path, { role: "admin" }).then(() => refreshCare()).catch((err) => { state.banner = err.message; renderPanel(); refreshCare(); });
+      return;
+    }
+    if (act === "care-quote" || act === "care-progress" || act === "care-done") {
+      const id = t.dataset.request;
+      const note = ((document.getElementById("quote-note-" + id) || {}).value) || "";
+      const amount = ((document.getElementById("quote-amount-" + id) || {}).value) || "";
+      const date = ((document.getElementById("quote-date-" + id) || {}).value) || "";
+      const path = act === "care-quote" ? "quote" : act === "care-progress" ? "progress" : "done";
+      api("/api/care/" + id + "/" + path, { role: "builder", note: note, amount: amount, date: date }).then(() => refreshCare()).catch((err) => { state.banner = err.message; renderPanel(); refreshCare(); });
       return;
     }
     if (act === "flow-start") { startFlow(t); return; }

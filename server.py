@@ -6,7 +6,7 @@ import json
 import logging
 import mailer
 import os
-import sqlite3
+import store
 import statistics
 import threading
 import time
@@ -32,7 +32,7 @@ if not log.handlers:
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 DATA = ROOT / "data"
-DB_PATH = DATA / "healthy.sqlite"
+DB_PATH = store.sqlite_path()
 SCHOOLS_PATH = WEB / "schools.json"
 THRESH_PATH = WEB / "thresholds.json"
 JOIN_PATH = DATA / "terrabase_join.json"
@@ -54,9 +54,7 @@ def iso_now():
 
 
 def db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return store.connect()
 
 
 def init_db():
@@ -134,6 +132,15 @@ def init_db():
               read INTEGER,
               created_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS webhook_deliveries (
+              id INTEGER PRIMARY KEY,
+              ts TEXT,
+              event TEXT,
+              payload TEXT,
+              status TEXT,
+              attempts INTEGER,
+              last_error TEXT
+            );
             """
         )
         ensure_column(conn, "feedback", "rule", "TEXT")
@@ -148,11 +155,15 @@ def init_db():
         ensure_column(conn, "care_requests", "thread", "TEXT")
         ensure_column(conn, "care_requests", "delivery", "TEXT")
         ensure_column(conn, "care_requests", "intended", "TEXT")
+        ensure_column(conn, "care_requests", "quote_amount", "TEXT")
+        ensure_column(conn, "care_requests", "quote_date", "TEXT")
+        ensure_column(conn, "care_requests", "quote_note", "TEXT")
+        ensure_column(conn, "care_requests", "quote_status", "TEXT")
+        ensure_column(conn, "repair_requests", "builder_source", "TEXT")
 
 
 def ensure_column(conn, table, name, typedef):
-    have = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-    if name not in have:
+    if name not in store.column_names(conn, table):
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {typedef}")
 
 
@@ -774,34 +785,92 @@ def feedback_event(fid, ts, school_id, school, rule, verdict, note, counts):
     }
 
 
-def post_bot_webhook(payload):
-    url = (os.environ.get("BOT_WEBHOOK_URL") or "").strip()
-    if not url:
-        return
-    secret = os.environ.get("BOT_WEBHOOK_SECRET") or ""
-    raw = json.dumps(payload).encode("utf-8")
-    stamp = str(int(time.time()))
+def sign_webhook(secret, raw, stamp):
     signed = stamp.encode("utf-8") + b"." + raw
-    digest = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+    return hmac.new((secret or "").encode("utf-8"), signed, hashlib.sha256).hexdigest()
+
+
+def job_for_rule(rule):
+    text = (rule or "").lower()
+    if any(word in text for word in ("heat", "air", "water", "asthma", "co2")):
+        return "KS Data Monitor"
+    if "letter" in text or "wording" in text:
+        return "KS Letter Drafter"
+    if "repair" in text or "builder" in text:
+        return "KS Escalation Repair"
+    return "KS Learning Feedback"
+
+
+def recent_lessons(hint=""):
+    try:
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT rule, verdict, COUNT(*) AS n FROM feedback GROUP BY rule, verdict ORDER BY n DESC"
+            ).fetchall()
+    except Exception:
+        return []
+    lessons = []
+    for row in rows:
+        lessons.append({
+            "job": job_for_rule(row["rule"] or hint),
+            "rule": row["rule"] or "",
+            "verdict": row["verdict"] or "",
+            "count": row["n"],
+        })
+    return lessons[:12]
+
+
+def post_bot_webhook(payload):
+    body = dict(payload)
+    body["lessons"] = recent_lessons(body.get("request_type") or body.get("event") or "")
+    url = (os.environ.get("BOT_WEBHOOK_URL") or "").strip()
+    secret = os.environ.get("BOT_WEBHOOK_SECRET") or ""
+    raw = json.dumps(body).encode("utf-8")
+    stamp = str(int(time.time()))
+    digest = sign_webhook(secret, raw, stamp)
+    with db() as conn:
+        cur = conn.execute(
+            """INSERT INTO webhook_deliveries (ts, event, payload, status, attempts, last_error)
+               VALUES (?,?,?,?,?,?)""",
+            (iso_now(), body.get("event") or "", raw.decode("utf-8"), "pending", 0, ""),
+        )
+        delivery_id = cur.lastrowid
 
     def send():
-        try:
-            req = urllib.request.Request(
-                url,
-                data=raw,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-Kindred-Signature": f"t={stamp},v1={digest}",
-                },
-                method="POST",
+        status = "skipped"
+        error = ""
+        attempts = 0
+        if url:
+            delay = float(os.environ.get("WEBHOOK_RETRY_DELAY") or "0.4")
+            for attempt in range(3):
+                attempts = attempt + 1
+                try:
+                    req = urllib.request.Request(
+                        url,
+                        data=raw,
+                        headers={
+                            "Content-Type": "application/json",
+                            "X-Kindred-Signature": f"t={stamp},v1={digest}",
+                        },
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        resp.read()
+                    status = "delivered"
+                    error = ""
+                    log.warning("Kindred webhook status %s", resp.status)
+                    break
+                except Exception as exc:
+                    error = str(exc)
+                    status = "failed"
+                    log.warning("Kindred webhook failed: %s", exc)
+                    if attempt < 2:
+                        time.sleep(delay)
+        with db() as conn:
+            conn.execute(
+                "UPDATE webhook_deliveries SET status=?, attempts=?, last_error=? WHERE id=?",
+                (status, attempts, error[:400], delivery_id),
             )
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                log.warning("Kindred webhook status %s", resp.status)
-                resp.read()
-        except urllib.error.HTTPError as exc:
-            log.warning("Kindred webhook status %s", exc.code)
-        except Exception as exc:
-            log.warning("Kindred webhook failed: %s", exc)
 
     threading.Thread(target=send, daemon=True).start()
 
@@ -1002,7 +1071,25 @@ def startup():
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "source": CATALOG.get("source"), "asOf": CATALOG.get("asOf"), "llm": bool(os.environ.get("XAI_API_KEY"))}
+    queue = {"pending": 0, "delivered": 0, "failed": 0, "skipped": 0}
+    try:
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS n FROM webhook_deliveries GROUP BY status"
+            ).fetchall()
+        for row in rows:
+            if row["status"] in queue:
+                queue[row["status"]] = row["n"]
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "source": CATALOG.get("source"),
+        "asOf": CATALOG.get("asOf"),
+        "llm": bool(os.environ.get("XAI_API_KEY")),
+        "database": "postgres" if store.using_postgres() else "sqlite",
+        "webhook": queue,
+    }
 
 
 @app.get("/api/thresholds")
@@ -1716,6 +1803,7 @@ def public_repair(row):
         "trade": row["trade"] or "",
         "builders": builders,
         "researched_by": row["researched_by"] or "",
+        "builder_source": field(row, "builder_source", ""),
     }
 
 
@@ -1889,22 +1977,54 @@ def create_repair_request(body: RepairIn):
     if request_type and request_type not in REQUEST_TRADES:
         raise HTTPException(400, "Unknown request_type")
     trade = (body.trade or "").strip() or REQUEST_TRADES.get(request_type, "")
-    if request_type in HVAC_SEED_TYPES:
-        builders = templated_seed_builders(code, issue, evidence_text)
-    elif request_type in EXAMPLE_SEED_TYPES:
-        builders = example_seed_builders(code, issue, evidence_text, request_type)
-    else:
-        builders = []
-    if builders:
-        saved = insert_repair(
-            code, issue, evidence_text, builders, "Kindred AI Bot",
-            "builders_ready", request_type, trade,
-        )
-    else:
-        saved = insert_repair(code, issue, evidence_text, request_type=request_type, trade=trade)
+    saved = insert_repair(code, issue, evidence_text, request_type=request_type, trade=trade)
     audit("repair", saved["status"], f"#{saved['id']} {code} {issue}")
     repair_webhook(saved)
+    schedule_builder_fallback(saved["id"])
     return saved
+
+
+def attach_seed_builders(request_id):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
+    if not row:
+        return None
+    if (row["status"] or "") != "researching" or (row["builders"] or "[]") not in ("[]", ""):
+        return public_repair(row)
+    request_type = row["request_type"] or ""
+    if request_type in HVAC_SEED_TYPES:
+        builders = templated_seed_builders(row["school_code"], row["issue"], row["evidence"] or "")
+        source = "seed"
+    elif request_type in EXAMPLE_SEED_TYPES:
+        builders = example_seed_builders(row["school_code"], row["issue"], row["evidence"] or "", request_type)
+        source = "example"
+    else:
+        return None
+    if not builders:
+        return None
+    with db() as conn:
+        conn.execute(
+            """UPDATE repair_requests
+               SET status='builders_ready', builders=?, researched_by=?, builder_source=?
+               WHERE id=? AND status='researching'""",
+            (json.dumps(builders), "Kindred AI Bot", source, request_id),
+        )
+        row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
+    audit("monitor", "seed-builders", f"#{request_id} fallback {source}")
+    return public_repair(row)
+
+
+def schedule_builder_fallback(request_id):
+    delay = float(os.environ.get("WEBHOOK_FALLBACK_SECONDS") or "8")
+
+    def run():
+        time.sleep(max(0, delay))
+        try:
+            attach_seed_builders(request_id)
+        except Exception as exc:
+            log.warning("builder fallback failed: %s", exc)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 @app.get("/api/repair-requests")
@@ -1997,7 +2117,19 @@ def public_care(row):
         "thread": thread,
         "delivery": row["delivery"] or "",
         "intended": row["intended"] or "",
+        "quote_amount": field(row, "quote_amount", ""),
+        "quote_date": field(row, "quote_date", ""),
+        "quote_note": field(row, "quote_note", ""),
+        "quote_status": field(row, "quote_status", ""),
     }
+
+
+def field(row, name, default=""):
+    try:
+        value = row[name]
+    except (KeyError, IndexError):
+        return default
+    return default if value is None else value
 
 
 def insert_care(role, school_code, action, title, recipient, draft, status, times, urgency=40, approved=0, builder="", quote="", note=""):
@@ -2098,14 +2230,14 @@ def send_care(request_id: int, body: CareSend | None = None):
         thread.append({"from": "Kindred AI School", "at": times["sent"], "text": mailed["text"]})
         conn.execute(
             """UPDATE care_requests
-               SET status='sent', draft=?, step_times=?, thread=?, delivery=?, intended=?
+               SET draft=?, step_times=?, thread=?, delivery=?, intended=?
                WHERE id=?""",
             (draft, json.dumps(times), json.dumps(thread), mailed["delivery"], mailed["intended"], request_id),
         )
         row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
-    saved = public_care(row)
+    saved = transition_care(request_id, "sent", row["role"] or "parent", f"Sent #{request_id} ({mailed['delivery']})")
     mark_message_sent(str(request_id), subject, draft)
-    audit("human", "send", f"Sent #{request_id} to {saved['recipient']} ({saved['delivery']}).")
+    audit(row["role"] or "parent", "send", f"Sent #{request_id} to {saved['recipient']} ({saved['delivery']}).")
     if mailer.send_mode() != "live":
         schedule_care_reply(request_id)
     saved["message"] = latest_message(str(request_id))
@@ -2204,8 +2336,9 @@ def notify_roles_for_reply(sent_row, reply):
 
 def seed_inbox():
     with db() as conn:
-        conn.execute("DELETE FROM notifications")
-        conn.execute("DELETE FROM messages")
+        count = conn.execute("SELECT COUNT(*) AS n FROM messages").fetchone()["n"]
+    if count:
+        return
     hern = "BPS-107"
     burke = "BPS-106"
     seeds = [
@@ -2558,8 +2691,64 @@ def load_care(request_id):
     return row
 
 
+CARE_TRANSITIONS = {
+    "drafting": {"sent": {"parent", "school", "admin", "builder"}, "assigned": {"admin"}, "done": {"admin"}},
+    "sent": {"responded": {"admin", "system"}, "assigned": {"admin"}, "done": {"admin"}},
+    "responded": {"assigned": {"admin"}, "done": {"admin"}},
+    "assigned": {"in_progress": {"builder", "admin"}, "done": {"admin"}},
+    "in_progress": {"done": {"builder", "admin"}},
+}
+
+
+def care_role(value, fallback):
+    role = (value or "").strip()
+    return role or fallback
+
+
+def transition_care(request_id, to_status, role, detail=""):
+    row = load_care(request_id)
+    current = row["status"] or "drafting"
+    allowed = CARE_TRANSITIONS.get(current, {}).get(to_status)
+    if not allowed:
+        raise HTTPException(409, f"Cannot move from {current} to {to_status}")
+    if role not in allowed:
+        raise HTTPException(403, "This role cannot make that change")
+    try:
+        times = json.loads(row["step_times"] or "{}")
+    except json.JSONDecodeError:
+        times = {}
+    times[to_status] = clock_now()
+    with db() as conn:
+        conn.execute(
+            "UPDATE care_requests SET status=?, step_times=? WHERE id=?",
+            (to_status, json.dumps(times), request_id),
+        )
+    note = detail or f"{current} -> {to_status}"
+    if f"#{request_id}" not in note:
+        note = f"#{request_id} {note}"
+    audit(role, to_status, note)
+    school = find_school(row["school_code"])
+    school_name = (school or {}).get("name") or row["school_code"]
+    title = f"{school_name}: {row['title'] or 'request'} is {to_status.replace('_', ' ')}"
+    add_notification(row["role"] or "parent", row["school_code"], None, title, detail or title)
+    if role != "admin":
+        add_notification("admin", row["school_code"], None, title, detail or title)
+    return public_care(load_care(request_id))
+
+
+class RoleIn(BaseModel):
+    role: str | None = ""
+    note: str | None = ""
+    builder: str | None = ""
+    amount: str | None = ""
+    date: str | None = ""
+
+
 @app.post("/api/care/{request_id}/approve")
-def approve_care(request_id: int):
+def approve_care(request_id: int, body: RoleIn | None = None):
+    role = care_role(body.role if body else "", "admin")
+    if role != "admin":
+        raise HTTPException(403, "Only a district admin can approve priority")
     row = load_care(request_id)
     urgency = max(int(row["urgency"] or 0), 95)
     with db() as conn:
@@ -2567,24 +2756,33 @@ def approve_care(request_id: int):
             "UPDATE care_requests SET approved=1, urgency=? WHERE id=?",
             (urgency, request_id),
         )
-    audit("human", "priority", f"Approved priority on request #{request_id}.")
+    audit("admin", "priority", f"Approved priority on request #{request_id}.")
+    add_notification("admin", row["school_code"], None, "Priority approved", row["title"] or "")
     return public_care(load_care(request_id))
 
 
 @app.post("/api/care/{request_id}/assign")
-def assign_care(request_id: int):
-    load_care(request_id)
+def assign_care(request_id: int, body: RoleIn | None = None):
+    role = care_role(body.role if body else "", "admin")
+    row = load_care(request_id)
+    if row["status"] not in ("assigned", "in_progress", "done"):
+        transition_care(request_id, "assigned", role, f"Assign builder on #{request_id}")
+    builder = ((body.builder if body else "") or BUILDER_NAME).strip()
     with db() as conn:
         conn.execute(
             "UPDATE care_requests SET approved=1, builder=? WHERE id=?",
-            (BUILDER_NAME, request_id),
+            (builder, request_id),
         )
-    audit("human", "assign", f"Assigned {BUILDER_NAME} to request #{request_id}.")
+    audit(role, "assign", f"Assigned {builder} to request #{request_id}.")
+    add_notification("builder", row["school_code"], None, "A job was assigned to you", row["title"] or "")
     return public_care(load_care(request_id))
 
 
 @app.post("/api/care/{request_id}/reply")
-def reply_to_care(request_id: int):
+def reply_to_care(request_id: int, body: RoleIn | None = None):
+    role = care_role(body.role if body else "", "admin")
+    if role != "admin":
+        raise HTTPException(403, "Only a district admin can reply from the inbox")
     row = load_care(request_id)
     try:
         times = json.loads(row["step_times"] or "{}")
@@ -2602,8 +2800,135 @@ def reply_to_care(request_id: int):
             (status, json.dumps(times), note, request_id),
         )
     add_notice("District Admin replied about " + (row["title"] or "a request"), request_id)
-    audit("human", "reply", f"Replied to request #{request_id}. Nothing was emailed.")
+    audit("admin", "reply", f"Replied to request #{request_id}. Nothing was emailed.")
+    if row["status"] == "sent":
+        return transition_care(request_id, "responded", "admin", (body.note if body else "") or "District admin replied")
+    add_notification(row["role"] or "parent", row["school_code"], None, "District admin replied", (body.note if body else "") or row["title"] or "")
     return public_care(load_care(request_id))
+
+
+@app.post("/api/care/{request_id}/close")
+def close_care(request_id: int, body: RoleIn | None = None):
+    role = care_role(body.role if body else "", "admin")
+    row = load_care(request_id)
+    if row["status"] != "done":
+        return transition_care(request_id, "done", role, (body.note if body else "") or f"Closed #{request_id}")
+    return public_care(row)
+
+
+@app.post("/api/care/{request_id}/quote")
+def quote_care(request_id: int, body: RoleIn):
+    role = care_role(body.role, "builder")
+    if role not in ("builder", "admin"):
+        raise HTTPException(403, "Only a builder can write a quote")
+    row = load_care(request_id)
+    if row["status"] not in ("assigned", "responded", "sent", "in_progress"):
+        raise HTTPException(409, "This request is not ready for a quote")
+    with db() as conn:
+        conn.execute(
+            """UPDATE care_requests
+               SET quote_amount=?, quote_date=?, quote_note=?, quote_status='pending'
+               WHERE id=?""",
+            (body.amount or "", body.date or "", body.note or "", request_id),
+        )
+    audit(role, "quote", f"Quote on #{request_id} for {body.amount or 'an amount'}")
+    add_notification("admin", row["school_code"], None, "A builder sent a quote", body.note or row["title"] or "")
+    return public_care(load_care(request_id))
+
+
+@app.post("/api/care/{request_id}/quote/accept")
+def accept_quote(request_id: int, body: RoleIn | None = None):
+    role = care_role(body.role if body else "", "admin")
+    if role != "admin":
+        raise HTTPException(403, "Only a district admin can accept a quote")
+    row = load_care(request_id)
+    with db() as conn:
+        conn.execute("UPDATE care_requests SET quote_status='accepted' WHERE id=?", (request_id,))
+    audit(role, "quote-accept", f"Accepted quote on #{request_id}")
+    current = row["status"]
+    if current in ("drafting", "sent", "responded"):
+        transition_care(request_id, "assigned", "admin", "Quote accepted")
+        current = "assigned"
+    if current == "assigned":
+        transition_care(request_id, "in_progress", "admin", "Quote accepted")
+    add_notification("builder", row["school_code"], None, "Your quote was accepted", row["title"] or "")
+    add_notification(row["role"] or "parent", row["school_code"], None, "A quote was accepted", row["title"] or "")
+    return public_care(load_care(request_id))
+
+
+@app.post("/api/care/{request_id}/quote/reject")
+def reject_quote(request_id: int, body: RoleIn | None = None):
+    role = care_role(body.role if body else "", "admin")
+    if role != "admin":
+        raise HTTPException(403, "Only a district admin can reject a quote")
+    row = load_care(request_id)
+    with db() as conn:
+        conn.execute("UPDATE care_requests SET quote_status='rejected' WHERE id=?", (request_id,))
+    audit(role, "quote-reject", f"Rejected quote on #{request_id}")
+    add_notification("builder", row["school_code"], None, "Your quote was not accepted", row["title"] or "")
+    return public_care(load_care(request_id))
+
+
+@app.post("/api/care/{request_id}/progress")
+def progress_care(request_id: int, body: RoleIn | None = None):
+    role = care_role(body.role if body else "", "builder")
+    row = load_care(request_id)
+    if row["status"] != "in_progress":
+        transition_care(request_id, "in_progress", role, (body.note if body else "") or "Work started")
+    if body and body.note:
+        with db() as conn:
+            conn.execute("UPDATE care_requests SET note=? WHERE id=?", (body.note, request_id))
+    return public_care(load_care(request_id))
+
+
+@app.post("/api/care/{request_id}/done")
+def done_care(request_id: int, body: RoleIn | None = None):
+    role = care_role(body.role if body else "", "builder")
+    row = load_care(request_id)
+    if row["status"] == "assigned":
+        transition_care(request_id, "in_progress", role, "Work started")
+    saved = transition_care(request_id, "done", role, (body.note if body else "") or "Work finished")
+    if body and body.note:
+        with db() as conn:
+            conn.execute("UPDATE care_requests SET note=? WHERE id=?", (body.note, request_id))
+        saved = public_care(load_care(request_id))
+    return saved
+
+
+@app.get("/api/admin/inbox")
+def admin_inbox():
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM care_requests ORDER BY urgency DESC, id DESC"
+        ).fetchall()
+    groups = {}
+    for row in rows:
+        item = public_care(row)
+        groups.setdefault(item["school_code"], {"school_code": item["school_code"], "school_name": item["school_name"], "requests": []})
+        groups[item["school_code"]]["requests"].append(item)
+    schools = sorted(groups.values(), key=lambda group: max((r.get("urgency") or 0) for r in group["requests"]), reverse=True)
+    return {"schools": schools}
+
+
+@app.get("/api/builder/jobs")
+def builder_jobs():
+    with db() as conn:
+        rows = conn.execute(
+            """SELECT * FROM care_requests
+               WHERE approved=1 AND status IN ('assigned', 'in_progress', 'responded', 'done')
+               ORDER BY urgency DESC, id DESC"""
+        ).fetchall()
+    jobs = [public_care(row) for row in rows]
+    return {
+        "open": [job for job in jobs if not job["builder"] and job["status"] != "done"],
+        "assigned": [job for job in jobs if job["builder"] and job["status"] != "done"],
+        "done": [job for job in jobs if job["status"] == "done"],
+    }
+
+
+@app.get("/api/learning/lessons")
+def learning_lessons():
+    return {"lessons": recent_lessons()}
 
 
 @app.post("/api/bot/repair-requests/{request_id}/builders")
@@ -2618,18 +2943,68 @@ def bot_repair_builders(request_id: int, body: BuildersIn, authorization: str | 
         if not item.name.strip():
             raise HTTPException(400, "Each builder needs a name")
         cleaned.append(clean_builder(item))
+    packed = json.dumps(cleaned, sort_keys=True)
     with db() as conn:
         row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
         if not row:
             raise HTTPException(404, "No repair request")
+        try:
+            current = json.dumps(json.loads(row["builders"] or "[]"), sort_keys=True)
+        except json.JSONDecodeError:
+            current = ""
+        if current == packed and (row["builder_source"] or "") == "bot":
+            return public_repair(row)
         conn.execute(
-            "UPDATE repair_requests SET status='builders_ready', builders=?, researched_by=? WHERE id=?",
+            """UPDATE repair_requests
+               SET status='builders_ready', builders=?, researched_by=?, builder_source='bot'
+               WHERE id=?""",
             (json.dumps(cleaned), kindred_credit(body.researched_by), request_id),
         )
         row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
     saved = public_repair(row)
     audit("kindred-ai-bot", "builders", f"#{request_id} {len(cleaned)} builders")
     return saved
+
+
+class LetterIn(BaseModel):
+    subject: str | None = ""
+    body: str | None = ""
+
+
+class VerifyIn(BaseModel):
+    ok: bool | None = True
+    note: str | None = ""
+
+
+@app.post("/api/bot/repair-requests/{request_id}/letter")
+def bot_repair_letter(request_id: int, body: LetterIn, authorization: str | None = Header(default=None)):
+    require_bot(authorization)
+    row = load_repair(request_id)
+    note = (body.body or "").strip()
+    if (row["evidence"] or "").strip() == note and note:
+        return public_repair(row)
+    with db() as conn:
+        conn.execute(
+            "UPDATE repair_requests SET evidence=? WHERE id=?",
+            (note or row["evidence"] or "", request_id),
+        )
+    audit("kindred-ai-bot", "letter", f"#{request_id} letter draft")
+    return get_repair_request(request_id)
+
+
+@app.post("/api/bot/repair-requests/{request_id}/verify")
+def bot_repair_verify(request_id: int, body: VerifyIn, authorization: str | None = Header(default=None)):
+    require_bot(authorization)
+    row = load_repair(request_id)
+    note = (body.note or "").strip()
+    marker = "Verified." if body.ok else "Needs another look."
+    if marker in (row["evidence"] or "") and note in (row["evidence"] or ""):
+        return public_repair(row)
+    text = ((row["evidence"] or "").strip() + "\n" + marker + (" " + note if note else "")).strip()
+    with db() as conn:
+        conn.execute("UPDATE repair_requests SET evidence=? WHERE id=?", (text, request_id))
+    audit("kindred-ai-bot", "verify", f"#{request_id} {marker}")
+    return get_repair_request(request_id)
 
 
 def load_repair(request_id):
