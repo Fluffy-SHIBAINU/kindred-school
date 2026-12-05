@@ -751,7 +751,9 @@
   }
   function flowSlot(school, card) {
     const flow = state.flow;
-    if (!flow || flow.card !== card || flow.school !== school.id) return roleActions(school, card);
+    if (!flow || flow.school !== school.id) return roleActions(school, card);
+    if (flow.card && flow.card !== card) return roleActions(school, card);
+    if (!flow.card) flow.card = card;
     if (flow.phase === "writing") return '<p class="shimmer">Kindred AI Bot is writing your letter…</p>';
     if (flow.phase === "sent") {
       return '<p class="sent-row"><span>Sent · we\'ll notify you when they reply</span><button type="button" class="textish" data-act="flow-view">View</button></p>';
@@ -880,9 +882,25 @@
       el.innerHTML = "<h3>Quotes</h3>" + (jobs.length ? jobs.slice(0, 4).map(builderQuoteBlock).join("") : "<p class=\"note\">Assigned and open quotes show up here.</p>");
     }).catch(() => {});
   }
+  function parseStamp(value) {
+    if (!value) return null;
+    let text = String(value).trim();
+    const clock = text.match(/^(\d{1,2}):(\d{2})\s*([AP]M)$/i);
+    if (clock) {
+      let hour = parseInt(clock[1], 10) % 12;
+      if (clock[3].toUpperCase() === "PM") hour += 12;
+      text = new Date().toISOString().slice(0, 10) + "T" + String(hour).padStart(2, "0") + ":" + clock[2] + ":00Z";
+    } else if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(text) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
+      text = text.replace(" ", "T");
+      if (/T\d{2}:\d{2}$/.test(text)) text += ":00";
+      text += "Z";
+    }
+    const date = new Date(text);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
   function shortTime(value) {
-    const date = new Date(value);
-    if (!value || Number.isNaN(date.getTime())) return "";
+    const date = parseStamp(value);
+    if (!date) return "";
     const diff = Date.now() - date.getTime();
     if (diff >= 0 && diff < 60000) return "Just now";
     if (diff >= 0 && diff < 3600000) return Math.max(1, Math.round(diff / 60000)) + " min ago";
@@ -1186,7 +1204,10 @@
   }
   function slideActions(s, kind) {
     const card = "role-" + kind;
-    if (state.flow && state.flow.card === card && state.flow.school === s.id) return flowSlot(s, card);
+    if (state.flow && state.flow.school === s.id && (!state.flow.card || state.flow.card === card)) {
+      if (!state.flow.card) state.flow.card = card;
+      return flowSlot(s, card);
+    }
     const repair = repairFor(kind);
     const issue = issuesFor(s.id)[0];
     return pilotButtons([
@@ -1488,9 +1509,11 @@
     if (state.flow && state.flow.request) {
       params.set("request", String(state.flow.request.id));
       params.set("step", state.flow.phase || "draft");
+      if (state.flow.card) params.set("card", state.flow.card);
     } else {
       params.delete("request");
       params.delete("step");
+      params.delete("card");
     }
     const query = params.toString();
     const path = location.pathname && location.pathname !== "about:blank" ? location.pathname : "/map/";
@@ -1505,27 +1528,34 @@
       school: state.selected,
       role: state.mode,
       request: state.flow && state.flow.request ? state.flow.request.id : null,
-      step: state.flow ? state.flow.phase : null
+      step: state.flow ? state.flow.phase : null,
+      card: state.flow ? state.flow.card : null
     };
     if (push) history.pushState(data, "", next);
     else history.replaceState(data, "", next);
   }
-  function restoreFlow(request, step) {
+  function restoreFlow(request, step, card) {
     if (!request || !step) {
       state.flow = null;
       return;
     }
     state.flow = {
-      card: "school",
+      card: card || "",
       school: request.school_code,
       kind: request.action,
       phase: step,
       draft: request.draft || "",
-      subject: request.title || "",
+      subject: (request.message && request.message.subject) || request.title || "",
       recipient: request.recipient || "",
       request: request,
       message: request.message || null
     };
+  }
+  function revealFlow() {
+    if (!state.flow) return;
+    const field = document.getElementById("flow-draft") || document.querySelector(".sent-row");
+    const card = field && field.closest ? field.closest(".verdict") : null;
+    if (card && card.scrollIntoView) card.scrollIntoView({ inline: "start", block: "nearest" });
   }
   function open(id, push) {
     const s = byId(id);
@@ -1538,6 +1568,7 @@
     MapStyle.flyTo(s.lat, s.lon);
     renderPanel();
     renderRank();
+    revealFlow();
     rememberPlace(push !== false);
   }
 
@@ -1666,7 +1697,7 @@
     const role = params.get("role");
     if (role === "parent" || role === "school" || role === "admin" || role === "builder") state.mode = role;
     const request = params.get("request") ? (CARE || []).find((item) => String(item.id) === String(params.get("request"))) : null;
-    restoreFlow(request, params.get("step"));
+    restoreFlow(request, params.get("step"), params.get("card"));
     const school = (request && request.school_code) || params.get("school");
     if (school && byId(school)) open(school, false);
     else {
@@ -2335,7 +2366,7 @@
     const query = new URLSearchParams(location.search);
     const requestId = query.get("request") || place.get("request");
     const request = requestId ? (CARE || []).find((item) => String(item.id) === String(requestId)) : null;
-    restoreFlow(request, query.get("step") || place.get("step"));
+    restoreFlow(request, query.get("step") || place.get("step"), query.get("card") || place.get("card"));
     const schoolId = (request && request.school_code) || query.get("school") || place.get("school");
     history.replaceState({ school: schoolId, role: state.mode, request: requestId, step: query.get("step") }, "", placeUrl());
     if (schoolId && byId(schoolId)) open(schoolId, false);

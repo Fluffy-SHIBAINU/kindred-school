@@ -456,6 +456,41 @@ def test_notifications_use_sentences_and_rules_read_clearly():
     assert server.human_rule("heat_severe 85F") == "Severe heat at 85°F"
 
 
+def test_naive_timestamps_become_utc():
+    saved = server.create_care(server.CareIn(school_code="BPS-107", action="air_check", role="parent"))
+    with server.db() as conn:
+        row = conn.execute("SELECT ts FROM care_requests WHERE id=?", (saved["id"],)).fetchone()
+        day = row["ts"][:10]
+        conn.execute(
+            "UPDATE care_requests SET step_times=?, thread=? WHERE id=?",
+            (
+                json.dumps({
+                    "sent": "2026-12-05T19:40:00",
+                    "draft": "07:40 PM",
+                    "kept": "2026-12-05T19:42:00Z",
+                }),
+                json.dumps([
+                    {"from": "school", "at": "2026-12-05 19:41:00", "text": "ok"},
+                    {"from": "school", "at": "2026-12-05T19:42:00Z", "text": "already"},
+                ]),
+                saved["id"],
+            ),
+        )
+    server.migrate_timestamps()
+    server.migrate_timestamps()
+    with server.db() as conn:
+        row = conn.execute("SELECT step_times, thread FROM care_requests WHERE id=?", (saved["id"],)).fetchone()
+    times = json.loads(row["step_times"])
+    thread = json.loads(row["thread"])
+    assert times["sent"] == "2026-12-05T19:40:00Z"
+    assert times["draft"] == day + "T19:40:00Z"
+    assert times["kept"] == "2026-12-05T19:42:00Z"
+    assert thread[0]["at"] == "2026-12-05T19:41:00Z"
+    assert thread[1]["at"] == "2026-12-05T19:42:00Z"
+    assert server.aware_stamp("12:05 AM", "2026-12-05") == "2026-12-05T00:05:00Z"
+    assert server.aware_stamp("12:05 PM", "2026-12-05") == "2026-12-05T12:05:00Z"
+
+
 def test_admin_inbox_groups_by_school():
     server.create_care(server.CareIn(school_code="BPS-107", action="records", role="parent"))
     server.create_care(server.CareIn(school_code="BPS-106", action="inspection", role="school"))

@@ -1248,8 +1248,78 @@ def run_scheduled(kind, ref_id):
         simulate_message_reply(int(ref_id))
 
 
+_ZONE_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$", re.I)
+_CLOCK_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*([AP]M)$", re.I)
+_NAIVE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$")
+
+
+def stamp_day(ts):
+    text = str(ts or "")
+    if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+        return text[:10]
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def aware_stamp(value, day=None):
+    """Turn a naive UTC stamp into an ISO string that ends in Z."""
+    text = str(value or "").strip()
+    if not text or _ZONE_RE.search(text):
+        return text
+    clock = _CLOCK_RE.match(text)
+    if clock:
+        hour = int(clock.group(1)) % 12
+        if clock.group(3).upper() == "PM":
+            hour += 12
+        base = day or datetime.now(timezone.utc).date().isoformat()
+        return f"{base}T{hour:02d}:{int(clock.group(2)):02d}:00Z"
+    naive = _NAIVE_RE.match(text)
+    if naive:
+        hm = naive.group(2)
+        if len(hm) == 5:
+            hm += ":00"
+        return f"{naive.group(1)}T{hm}Z"
+    return text
+
+
+def migrate_timestamps():
+    """One pass: old step_times and thread times were naive UTC."""
+    with db() as conn:
+        rows = conn.execute("SELECT id, ts, step_times, thread FROM care_requests").fetchall()
+        for row in rows:
+            day = stamp_day(row["ts"])
+            changed = False
+            try:
+                times = json.loads(row["step_times"] or "{}")
+            except json.JSONDecodeError:
+                times = {}
+            if isinstance(times, dict):
+                for key, value in list(times.items()):
+                    updated = aware_stamp(value, day)
+                    if updated != value:
+                        times[key] = updated
+                        changed = True
+            try:
+                thread = json.loads(row["thread"] or "[]")
+            except json.JSONDecodeError:
+                thread = []
+            if isinstance(thread, list):
+                for item in thread:
+                    if not isinstance(item, dict) or "at" not in item:
+                        continue
+                    updated = aware_stamp(item.get("at"), day)
+                    if updated != item.get("at"):
+                        item["at"] = updated
+                        changed = True
+            if changed:
+                conn.execute(
+                    "UPDATE care_requests SET step_times=?, thread=? WHERE id=?",
+                    (json.dumps(times), json.dumps(thread), row["id"]),
+                )
+
+
 def heal_stuck():
     """Finish researching repairs and sent requests left behind by a failed send."""
+    migrate_timestamps()
     with db() as conn:
         repairs = conn.execute("SELECT id FROM repair_requests WHERE status='researching'").fetchall()
         sent = conn.execute(
