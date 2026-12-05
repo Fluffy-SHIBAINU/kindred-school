@@ -21,6 +21,7 @@
     mySchool: "",
     scope: { parent: [], school: [] },
     scopeDraft: [],
+    showOthers: false,
     hidePanel: false,
     banner: ""
   };
@@ -40,6 +41,7 @@
       state.scope.school = Array.isArray(savedScope.school) ? savedScope.school : [];
     }
   } catch (e) { /* private mode */ }
+  try { state.showOthers = localStorage.getItem("hs-show-others") === "1"; } catch (e) { /* private mode */ }
   if (!state.scope.parent.length && state.childSchool) state.scope.parent = [state.childSchool];
   if (!state.scope.school.length && state.mySchool) state.scope.school = [state.mySchool];
 
@@ -241,14 +243,17 @@
     const list = schools().filter(visible);
     const counts = { green: 0, yellow: 0, severe: 0 };
     const scope = scopeIds();
+    const hideOthers = (state.mode === "parent" || state.mode === "school") && scope && !state.showOthers;
     const placed = [];
     list.forEach((s) => {
       if (typeof s.lat !== "number") return;
+      const outside = !!(scope && scope.indexOf(s.id) < 0);
+      if (hideOthers && outside) return;
       const t = tierOf(s);
       counts[t.tier] += 1;
       const real = t.heatSevere || t.heatWatch || t.airSevere || t.airWatch || t.asthmaSevere || t.asthmaWatch || t.waterSevere || (s.water && s.water.state === "issue");
       const tier = !real && (!s.air && !s.heat || t.data) ? "unsure" : t.tier;
-      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: tier, kinds: t.severeKinds, name: s.name, dim: !!(scope && scope.indexOf(s.id) < 0), selected: s.id === state.selected });
+      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: tier, kinds: t.severeKinds, name: s.name, dim: outside && (state.mode === "builder" || !!state.showOthers), selected: s.id === state.selected });
     });
     MapStyle.setSchools(placed, state.mode, open);
     document.getElementById("count").textContent = list.length + " schools · " + counts.green + " green · " + counts.yellow + " watch · " + counts.severe + " severe";
@@ -1060,6 +1065,36 @@
     }
     const learned = document.getElementById("learned");
     if (learned) learned.hidden = true;
+    paintMenu();
+    paintDisclaimer();
+  }
+  function paintMenu() {
+    const parentish = state.mode === "parent" || state.mode === "school";
+    const yours = document.getElementById("your-schools");
+    const layers = document.getElementById("layer-toggles");
+    const count = document.getElementById("count");
+    const refresh = document.getElementById("refresh-air");
+    if (yours) yours.hidden = !parentish;
+    if (layers) layers.hidden = parentish;
+    if (count) count.hidden = parentish;
+    if (refresh) refresh.hidden = state.mode !== "admin";
+    const box = document.getElementById("school-chips");
+    const ids = parentish ? ((state.scope && state.scope[state.mode]) || []) : [];
+    if (box) {
+      box.innerHTML = ids.map((id) => {
+        const school = byId(id);
+        return '<button type="button" class="school-chip" data-open="' + esc(id) + '">' + esc(school ? school.name : id) + "</button>";
+      }).join("") || '<p class="note">Pick at least one school.</p>';
+    }
+    const toggle = document.getElementById("show-others");
+    if (toggle) toggle.checked = !!state.showOthers;
+  }
+  function paintDisclaimer() {
+    const el = document.getElementById("disclaimer");
+    if (!el) return;
+    el.textContent = state.mode === "admin"
+      ? "Public readings, plus a few simulated files labeled as such. Not BPS policy. Not medical advice. A child’s asthma note stays on this device."
+      : "Public readings. Not medical advice. Your child’s asthma note stays on this device.";
   }
 
   function redraw() {
@@ -1225,6 +1260,10 @@
     if (t.id === "role-chip") {
       if (state.mode === "parent" || state.mode === "school") openSchools();
       else openWho();
+      return;
+    }
+    if (t.id === "schools-change") {
+      openSchools();
       return;
     }
     if (t.id === "schools-save") {
@@ -1405,6 +1444,14 @@
   });
 
   const q = document.getElementById("q");
+  const showOthers = document.getElementById("show-others");
+  if (showOthers) {
+    showOthers.addEventListener("change", () => {
+      state.showOthers = !!showOthers.checked;
+      try { localStorage.setItem("hs-show-others", state.showOthers ? "1" : "0"); } catch (e) { /* private mode */ }
+      redraw();
+    });
+  }
   const schoolSearch = document.getElementById("schools-q");
   if (schoolSearch) {
     schoolSearch.addEventListener("input", () => renderSchoolPicker(schoolSearch.value));

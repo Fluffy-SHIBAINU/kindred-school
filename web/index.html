@@ -37,23 +37,28 @@
       </div>
     </div>
   </header>
-  <div class="toolbar">
-    <label class="search">
-      <span class="micro">Find a school</span>
-      <input id="q" type="search" placeholder="Type a name" autocomplete="off">
-    </label>
-    <div class="chips" role="group" aria-label="Show schools with">
-      <button type="button" data-filter="air">Air</button>
-      <button type="button" data-filter="heat">Heat</button>
-      <button type="button" data-filter="asthma">Asthma</button>
-      <button type="button" data-filter="water">Water</button>
-      <button type="button" data-filter="data">Data</button>
-    </div>
-    <p id="count" class="micro"></p>
-    <button type="button" class="light" id="refresh-air">Refresh air</button>
-  </div>
-  <p class="disclaimer">Public readings, plus a few simulated files labeled as such. Not BPS policy. Not medical advice. A child’s asthma note stays on this device. <a class="demo-admin" href="/map?role=admin">District admin</a></p>
+  <p class="disclaimer" id="disclaimer">Public readings. Not medical advice. Your child’s asthma note stays on this device.</p>
   <div class="stage">
+    <aside id="menu" class="side-menu">
+      <label class="search">
+        <span class="micro">Find a school</span>
+        <input id="q" type="search" placeholder="Type a name" autocomplete="off">
+      </label>
+      <div id="your-schools">
+        <p class="micro">Your schools <button type="button" class="textish" id="schools-change">Change</button></p>
+        <div id="school-chips" class="school-chips"></div>
+        <label class="show-others"><input type="checkbox" id="show-others"> Show other schools</label>
+      </div>
+      <div class="chips" id="layer-toggles" role="group" aria-label="Show schools with">
+        <button type="button" data-filter="air">Air</button>
+        <button type="button" data-filter="heat">Heat</button>
+        <button type="button" data-filter="asthma">Asthma</button>
+        <button type="button" data-filter="water">Water</button>
+        <button type="button" data-filter="data">Data</button>
+      </div>
+      <p id="count" class="micro"></p>
+      <button type="button" class="light" id="refresh-air">Refresh air</button>
+    </aside>
     <div id="map" role="application" aria-label="School map"></div>
     <aside id="rank" hidden></aside>
     <aside id="panel" hidden></aside>
