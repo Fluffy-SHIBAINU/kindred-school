@@ -696,8 +696,8 @@
   function myRequests() {
     const rows = (CARE || []).filter((item) => item.role === state.mode);
     if (!rows.length) return "";
-    return '<div class="block"><h3>My requests</h3>' + rows.slice(0, 6).map((item) =>
-      '<article class="req"><p><strong>' + esc(item.title) + "</strong> " + statusPill(item.status) + '</p><p class="note">' + esc(item.school_name) + "</p>" + mailNote(item) + progressHtml(item) + threadHtml(item) + "</article>"
+    return '<div class="block"><h3>My requests</h3>' + rows.slice(0, 4).map((item) =>
+      "<p><strong>" + esc(item.title) + "</strong> " + statusPill(item.status) + "</p>"
     ).join("") + "</div>";
   }
   function flowSlot(school, card) {
@@ -705,16 +705,9 @@
     if (!flow || flow.card !== card || flow.school !== school.id) return roleActions(school, card);
     if (flow.phase === "writing") return '<p class="shimmer">Kindred AI Bot is writing your letter…</p>';
     if (flow.phase === "sent") {
-      const message = flow.message || {};
-      return '<div class="sent-mark" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24" fill="none" stroke="#1c7a45" stroke-width="3"/><path class="draw" d="M14 27 l8 8 l16-16" fill="none" stroke="#1c7a45" stroke-width="3" stroke-linecap="round"/></svg></div>' +
-        "<p>Sent by Kindred AI School on your behalf · we'll notify you when they reply</p>" +
-        '<p class="note">Drafted by Kindred AI Bot</p>' +
-        "<p><strong>" + esc(message.subject || flow.subject || "") + "</strong></p>" +
-        '<p class="draft">' + esc(message.body || flow.draft || "") + "</p>" +
-        (flow.request ? mailNote(flow.request) + statusPill(flow.request.status) + progressHtml(flow.request) + threadHtml(flow.request) : "") +
-        pilotButtons([{ act: "flow-resend", label: "Edit & resend" }]);
+      return '<p class="sent-row"><span>Sent · we\'ll notify you when they reply</span><button type="button" class="textish" data-act="flow-view">View</button></p>';
     }
-    const sendLabel = state.mode === "parent" ? "Send" : "Approve & send";
+    const sendLabel = "Approve & send";
     return '<p class="note">Drafted by Kindred AI Bot</p>' +
       '<label class="note">Subject<input id="flow-subject" value="' + esc(flow.subject || "") + '"></label>' +
       '<label class="note">Letter<textarea id="flow-draft">' + esc(flow.draft || "") + "</textarea></label>" +
@@ -761,6 +754,11 @@
       if (changed) renderPanel();
     }).catch(() => {});
   }
+  function shortTime(value) {
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.getTime())) return value || "";
+    return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  }
   function messageSteps(status) {
     const order = ["draft", "sent", "replied"];
     const labels = ["Drafting", "Sent", "Replied"];
@@ -785,7 +783,7 @@
       "<p class=\"micro\">" + esc(message.from_role) + " to " + esc(message.to_role) + "</p>" +
       "<h2>" + esc(message.subject || "Message") + "</h2>" + sim +
       messageSteps(message.status) +
-      "<p class=\"note\">" + esc(message.updated_at || message.created_at || "") + "</p>" +
+      "<p class=\"note\">" + esc(shortTime(message.updated_at || message.created_at || "")) + "</p>" +
       '<p class="draft">' + esc(message.body || "") + "</p>" +
       '<p><button type="button" class="textish" data-open="' + esc(message.to_school_id || "") + '">View request</button></p>' +
       replyBox;
@@ -1890,6 +1888,13 @@
         renderDrawer();
         refreshCare();
       }).catch(() => {});
+      return;
+    }
+    if (act === "flow-view") {
+      const message = state.flow && state.flow.message;
+      if (!message) return;
+      state.drawer = { message: message, reply: null };
+      renderDrawer();
       return;
     }
     if (act === "flow-send") { sendFlow(); return; }

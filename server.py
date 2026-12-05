@@ -2272,7 +2272,7 @@ def reply_care(request_id):
             "at": times["responded"],
             "text": (
                 f"Thank you. We received the {(row['title'] or 'request').lower()} "
-                "and will follow up shortly.\n\nsimulated reply (demo)"
+                "and will follow up shortly."
             ),
         })
         conn.execute(
@@ -2288,15 +2288,8 @@ def reply_care(request_id):
     school_name = (school or {}).get("name") or changed["school_code"]
     add_notice(f"{school_name} replied to your request", request_id)
     sent = latest_message(str(request_id))
-    if sent:
-        reply = insert_message(
-            str(request_id), sent["to_role"] or "school", sent["from_role"] or "parent",
-            sent["to_school_id"] or changed["school_code"],
-            "Re: " + (sent["subject"] or "your request"),
-            f"Thank you. We received the {(changed['title'] or 'request').lower()} and will follow up shortly.\n\nsimulated reply (demo)",
-            "replied", 1, (sent["version"] or 1),
-        )
-        notify_roles_for_reply(sent, reply)
+    if sent and sent["status"] == "sent":
+        simulate_message_reply(sent["id"])
     return public_care(changed)
 
 
@@ -2485,7 +2478,7 @@ def simulate_message_reply(message_id):
     reply = insert_message(
         sent["request_id"], sent["to_role"] or "school", sent["from_role"] or "parent",
         sent["to_school_id"] or "BPS-107", "Re: " + (sent["subject"] or "your request"),
-        "Thank you. We received this and will follow up shortly.\n\nsimulated reply (demo)",
+        "Thank you. We received this and will follow up shortly.",
         "replied", 1, (sent["version"] or 1),
     )
     notify_roles_for_reply(sent, reply)
