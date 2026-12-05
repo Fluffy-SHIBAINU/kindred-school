@@ -1,17 +1,28 @@
 #!/usr/bin/env python3
 """Healthy Schools for Every Child. One process serves the map and the bots."""
+import hmac
 import json
+import logging
 import os
 import sqlite3
 import statistics
+import threading
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+log = logging.getLogger("healthy-schools")
+if not log.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.WARNING)
+    log.propagate = False
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -31,6 +42,10 @@ DATA.mkdir(exist_ok=True)
 
 def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def iso_now():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def db():
@@ -54,12 +69,14 @@ def init_db():
             );
             CREATE TABLE IF NOT EXISTS feedback (
               id INTEGER PRIMARY KEY,
-              ts TEXT, school_id TEXT, target TEXT, verdict TEXT, comment TEXT
+              ts TEXT, school_id TEXT, target TEXT, verdict TEXT, comment TEXT,
+              rule TEXT, payload TEXT
             );
             CREATE TABLE IF NOT EXISTS proposals (
               id INTEGER PRIMARY KEY,
               ts TEXT, summary TEXT, path TEXT, before TEXT, after TEXT,
-              status TEXT, reason TEXT
+              status TEXT, reason TEXT,
+              source TEXT, bot_name TEXT, rule TEXT, change TEXT, evidence TEXT
             );
             CREATE TABLE IF NOT EXISTS subscriptions (
               id INTEGER PRIMARY KEY,
@@ -67,6 +84,19 @@ def init_db():
             );
             """
         )
+        ensure_column(conn, "feedback", "rule", "TEXT")
+        ensure_column(conn, "feedback", "payload", "TEXT")
+        ensure_column(conn, "proposals", "source", "TEXT")
+        ensure_column(conn, "proposals", "bot_name", "TEXT")
+        ensure_column(conn, "proposals", "rule", "TEXT")
+        ensure_column(conn, "proposals", "change", "TEXT")
+        ensure_column(conn, "proposals", "evidence", "TEXT")
+
+
+def ensure_column(conn, table, name, typedef):
+    have = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+    if name not in have:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {typedef}")
 
 
 def audit(actor, action, detail):
@@ -358,6 +388,334 @@ class FeedbackIn(BaseModel):
     comment: str | None = None
 
 
+class BotProposalIn(BaseModel):
+    rule: str
+    change: dict
+    reason: str
+    evidence_feedback_ids: list[int] = []
+    bot_name: str
+
+
+VERDICTS = ("Correct", "Wrong", "Needs edit", "Missing evidence")
+
+LINE_WORDS = {
+    "heat.watchF": ("Heat watch", "°F"),
+    "heat.severeRoomF": ("Severe room heat", "°F"),
+    "heat.severeRoomCount": ("Severe room count", ""),
+    "heat.severeAnyF": ("Severe heat", "°F"),
+    "air.co2Watch": ("CO2 watch", " ppm"),
+    "air.co2Severe": ("Severe CO2", " ppm"),
+    "air.co2Fault": ("CO2 fault", " ppm"),
+    "air.pm25Watch": ("PM2.5 watch", " µg/m³"),
+    "air.pm25Severe": ("Severe PM2.5", " µg/m³"),
+    "air.pm25Fault": ("PM2.5 fault", " µg/m³"),
+    "asthma.severePercentile": ("Severe asthma percentile", ""),
+    "water.leadActionPpb": ("Lead action level", " µg/L"),
+    "water.staleDays": ("Stale water test", " days"),
+    "stateAsthmaAverage": ("State asthma average", "%"),
+    "referenceDate": ("Reference date", ""),
+}
+
+
+def bot_configured():
+    return bool((os.environ.get("BOT_TOKEN") or "").strip())
+
+
+def find_school(sid):
+    for s in CATALOG["boston"] + CATALOG["massachusetts"]:
+        if s.get("id") == sid:
+            return s
+    return None
+
+
+def num_token(value):
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def rule_label(school, target):
+    key = (target or "").split(":")[-1]
+    tone = None
+    if school is not None:
+        try:
+            tone = tier_of(school)
+        except (KeyError, TypeError):
+            tone = None
+    severe = set((tone or {}).get("severe") or [])
+    if key == "heat":
+        heat = THRESH.get("heat") or {}
+        if "heat" in severe:
+            return f"heat_severe {num_token(heat.get('severeRoomF'))}F"
+        return f"heat_watch {num_token(heat.get('watchF'))}F"
+    if key == "air":
+        air = THRESH.get("air") or {}
+        if "air" in severe:
+            return f"air_severe {num_token(air.get('co2Severe'))}ppm"
+        return f"air_watch {num_token(air.get('co2Watch'))}ppm"
+    if key == "asthma":
+        if "asthma" in severe:
+            return f"asthma_severe {num_token((THRESH.get('asthma') or {}).get('severePercentile'))}pctile"
+        return f"asthma_watch {num_token(THRESH.get('stateAsthmaAverage'))}pct"
+    if key == "water":
+        water = THRESH.get("water") or {}
+        if "water" in severe:
+            return f"water_severe {num_token(water.get('leadActionPpb'))}ppb"
+        return f"water_watch {num_token(water.get('staleDays'))}d"
+    if key == "data":
+        return "data_check"
+    kind = (target or "").split(":")[0]
+    if kind and kind != key:
+        return "draft_" + kind
+    return key or "note"
+
+
+def recent_counts(limit=100):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT rule, verdict FROM feedback ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    counts = {}
+    for row in rows:
+        rule = row["rule"] or "unspecified"
+        bucket = counts.setdefault(rule, {verdict: 0 for verdict in VERDICTS})
+        if row["verdict"] in bucket:
+            bucket[row["verdict"]] += 1
+    return counts
+
+
+def feedback_event(fid, ts, school_id, school, rule, verdict, note, counts):
+    if school:
+        code = school.get("id") or school_id
+        name = school.get("name") or ""
+        summary = evidence(school)
+    else:
+        code = school_id or ""
+        name = ""
+        summary = "This school is not in the catalog."
+    return {
+        "event": "feedback",
+        "id": fid,
+        "ts": ts,
+        "school": {"code": code, "name": name},
+        "rule": rule,
+        "verdict": verdict,
+        "note": note,
+        "evidence": summary,
+        "thresholds": json.loads(json.dumps(THRESH)),
+        "counts": counts,
+    }
+
+
+def post_bot_webhook(payload):
+    url = (os.environ.get("BOT_WEBHOOK_URL") or "").strip()
+    if not url:
+        return
+    secret = os.environ.get("BOT_WEBHOOK_SECRET") or ""
+    raw = json.dumps(payload).encode()
+
+    def send():
+        try:
+            req = urllib.request.Request(
+                url,
+                data=raw,
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": UA,
+                    "X-Bot-Secret": secret,
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                resp.read()
+        except Exception as exc:
+            log.warning("Grok Bot webhook failed: %s", exc)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
+def secret_match(given, expected):
+    given_b = (given or "").encode()
+    expected_b = (expected or "").encode()
+    if not expected_b or len(given_b) != len(expected_b):
+        return False
+    return hmac.compare_digest(given_b, expected_b)
+
+
+def require_bot(authorization):
+    expected = (os.environ.get("BOT_TOKEN") or "").strip()
+    scheme, _, rest = (authorization or "").partition(" ")
+    given = rest.strip() if scheme.lower() == "bearer" else ""
+    if not secret_match(given, expected):
+        raise HTTPException(401, "Unauthorized")
+
+
+def parse_since(value):
+    text = (value or "").strip()
+    if text.endswith(" UTC"):
+        try:
+            return datetime.strptime(text, "%Y-%m-%d %H:%M UTC").replace(tzinfo=timezone.utc)
+        except ValueError:
+            raise HTTPException(400, "since must be an ISO time")
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        stamp = datetime.fromisoformat(text)
+    except ValueError:
+        raise HTTPException(400, "since must be an ISO time")
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone.utc)
+
+
+def locate(doc, path):
+    if not isinstance(path, str) or not path:
+        raise HTTPException(400, "Unknown path")
+    parts = path.split(".")
+    if any(not part.isidentifier() for part in parts):
+        raise HTTPException(400, "Unknown path")
+    cur = doc
+    for part in parts[:-1]:
+        nxt = cur.get(part) if isinstance(cur, dict) else None
+        if not isinstance(nxt, dict):
+            raise HTTPException(400, "Unknown path")
+        cur = nxt
+    leaf = parts[-1]
+    if not isinstance(cur, dict) or leaf not in cur:
+        raise HTTPException(400, "Unknown path")
+    return cur, leaf
+
+
+def same_value(current, incoming):
+    if isinstance(current, bool) or isinstance(incoming, bool):
+        return isinstance(current, bool) and isinstance(incoming, bool) and current is incoming
+    if isinstance(current, (int, float)) and isinstance(incoming, (int, float)):
+        return float(current) == float(incoming)
+    return current == incoming
+
+
+def coerce_like(current, incoming):
+    if isinstance(current, bool):
+        if not isinstance(incoming, bool):
+            raise HTTPException(400, "New value does not match this line")
+        return incoming
+    if isinstance(current, int) and not isinstance(current, bool):
+        if isinstance(incoming, bool) or not isinstance(incoming, (int, float)):
+            raise HTTPException(400, "New value must be a number")
+        if isinstance(incoming, float) and not incoming.is_integer():
+            raise HTTPException(400, "New value must be a whole number")
+        return int(incoming)
+    if isinstance(current, float):
+        if isinstance(incoming, bool) or not isinstance(incoming, (int, float)):
+            raise HTTPException(400, "New value must be a number")
+        return float(incoming)
+    if isinstance(current, str):
+        if not isinstance(incoming, str) or not incoming.strip():
+            raise HTTPException(400, "New value must be text")
+        return incoming
+    raise HTTPException(400, "This line cannot be changed")
+
+
+def normalize_change(change):
+    if not isinstance(change, dict):
+        raise HTTPException(400, "Change needs a path or wording")
+    if "wording" in change:
+        if set(change) - {"wording"}:
+            raise HTTPException(400, "Wording change stands alone")
+        text = change["wording"]
+        if not isinstance(text, str) or not text.strip():
+            raise HTTPException(400, "Wording is empty")
+        return {"wording": " ".join(text.split())}
+    if set(change) != {"path", "from", "to"}:
+        raise HTTPException(400, "Change needs path, from, and to")
+    parent, leaf = locate(THRESH, change["path"])
+    current = parent[leaf]
+    if not same_value(current, change["from"]):
+        raise HTTPException(409, f"{change['path']} is {current}, not {change['from']}")
+    return {"path": change["path"], "from": current, "to": coerce_like(current, change["to"])}
+
+
+def apply_change(doc, change):
+    if "wording" in change:
+        wording = doc.get("wording")
+        if not isinstance(wording, dict):
+            wording = {}
+            doc["wording"] = wording
+        wording["headsUp"] = change["wording"]
+        return doc
+    parent, leaf = locate(doc, change["path"])
+    parent[leaf] = change["to"]
+    return doc
+
+
+def describe_change(change):
+    if not change:
+        return ""
+    if "wording" in change:
+        return "Closing line becomes: " + change["wording"]
+    path = change.get("path") or ""
+    name, unit = LINE_WORDS.get(path, (path, ""))
+    return f"{name} moves from {change.get('from')}{unit} to {change.get('to')}{unit}."
+
+
+def present_proposal(row):
+    source = row["source"] or "rule"
+    change = None
+    if row["change"]:
+        try:
+            change = json.loads(row["change"])
+        except json.JSONDecodeError:
+            change = None
+    evidence_ids = []
+    if row["evidence"]:
+        try:
+            evidence_ids = json.loads(row["evidence"])
+        except json.JSONDecodeError:
+            evidence_ids = []
+    bot_name = row["bot_name"] or ""
+    summary = row["summary"] or ""
+    detail = ""
+    if source == "bot":
+        summary = f"Proposed by Grok Bot {bot_name}".strip()
+        detail = describe_change(change or {})
+    return {
+        "id": row["id"],
+        "ts": row["ts"],
+        "summary": summary,
+        "path": row["path"],
+        "before": row["before"],
+        "after": row["after"],
+        "status": row["status"],
+        "reason": row["reason"],
+        "source": source,
+        "bot_name": bot_name,
+        "rule": row["rule"] or "",
+        "change": change,
+        "detail": detail,
+        "evidence_feedback_ids": evidence_ids,
+    }
+
+
+def proposal_sort_key(item):
+    pending = 0 if item["status"] == "pending" else 1
+    if bot_configured():
+        return (0 if item["source"] == "bot" else 1, pending, -item["id"])
+    return (pending, -item["id"])
+
+
+def event_from_row(row):
+    if row["payload"]:
+        try:
+            return json.loads(row["payload"])
+        except json.JSONDecodeError:
+            pass
+    school = find_school(row["school_id"])
+    note = (row["comment"] or "").strip() or None
+    rule = row["rule"] or rule_label(school, row["target"])
+    return feedback_event(row["id"], row["ts"], row["school_id"], school, rule, row["verdict"], note, recent_counts())
+
+
 @app.on_event("startup")
 def startup():
     init_db()
@@ -470,20 +828,30 @@ def approve(draft_id: int):
 
 @app.post("/api/feedback")
 def add_feedback(body: FeedbackIn):
-    allowed = {"Correct", "Wrong", "Needs edit", "Missing evidence"}
-    if body.verdict not in allowed:
+    if body.verdict not in VERDICTS:
         raise HTTPException(400, "Unknown verdict")
+    school = find_school(body.schoolId)
+    rule = rule_label(school, body.target)
+    note = (body.comment or "").strip() or None
+    ts = iso_now()
     with db() as conn:
-        conn.execute(
-            "INSERT INTO feedback (ts, school_id, target, verdict, comment) VALUES (?,?,?,?,?)",
-            (now(), body.schoolId, body.target, body.verdict, body.comment or ""),
+        cur = conn.execute(
+            "INSERT INTO feedback (ts, school_id, target, verdict, comment, rule) VALUES (?,?,?,?,?,?)",
+            (ts, body.schoolId, body.target, body.verdict, note or "", rule),
         )
+        fid = cur.lastrowid
+    payload = feedback_event(fid, ts, body.schoolId, school, rule, body.verdict, note, recent_counts())
+    with db() as conn:
+        conn.execute("UPDATE feedback SET payload=? WHERE id=?", (json.dumps(payload), fid))
     audit("feedback", body.verdict, f"{body.schoolId} {body.target}")
+    post_bot_webhook(payload)
     proposal = maybe_propose()
-    return {"ok": True, "proposal": proposal}
+    return {"ok": True, "id": fid, "proposal": proposal}
 
 
 def maybe_propose():
+    if bot_configured():
+        return None
     with db() as conn:
         pending = conn.execute("SELECT id FROM proposals WHERE status='pending'").fetchone()
         if pending:
@@ -504,23 +872,28 @@ def maybe_propose():
         summary = f"Heat watch moves from {before['heat']['watchF']}°F to {after['heat']['watchF']}°F."
         reason = f"{wrong['heat']} Wrong marks on heat. The line was too quick to call a warm room."
         path = "heat.watchF"
+        change = {"path": path, "from": before["heat"]["watchF"], "to": after["heat"]["watchF"]}
     elif wrong.get("air", 0) >= 2:
         after["air"]["co2Watch"] = min(1500, int(before["air"]["co2Watch"]) + 100)
         summary = f"CO2 watch moves from {before['air']['co2Watch']} to {after['air']['co2Watch']} ppm."
         reason = f"{wrong['air']} Wrong marks on air. The line was too quick to call a room stuffy."
         path = "air.co2Watch"
+        change = {"path": path, "from": before["air"]["co2Watch"], "to": after["air"]["co2Watch"]}
     elif edits >= 2:
         after.setdefault("wording", {})
         after["wording"]["headsUp"] = "Tell the school nurse before the day gets hotter."
         summary = "The parent note now says: Tell the school nurse before the day gets hotter."
         reason = f"{edits} Needs edit marks. The closing line was rewritten."
         path = "wording.headsUp"
+        change = {"wording": after["wording"]["headsUp"]}
     else:
         return None
     with db() as conn:
         cur = conn.execute(
-            "INSERT INTO proposals (ts, summary, path, before, after, status, reason) VALUES (?,?,?,?,?,?,?)",
-            (now(), summary, path, json.dumps(before), json.dumps(after), "pending", reason),
+            """INSERT INTO proposals
+               (ts, summary, path, before, after, status, reason, source, bot_name, rule, change, evidence)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (now(), summary, path, json.dumps(before), json.dumps(after), "pending", reason, "rule", "", path, json.dumps(change), "[]"),
         )
         pid = cur.lastrowid
     audit("learning", "propose", summary)
@@ -530,24 +903,137 @@ def maybe_propose():
 @app.get("/api/learn")
 def learn_list():
     with db() as conn:
-        rows = conn.execute("SELECT * FROM proposals ORDER BY id DESC LIMIT 8").fetchall()
-    return {"proposals": [dict(r) for r in rows]}
+        pending = conn.execute("SELECT * FROM proposals WHERE status='pending'").fetchall()
+        recent = conn.execute("SELECT * FROM proposals ORDER BY id DESC LIMIT 8").fetchall()
+    by_id = {}
+    for row in list(pending) + list(recent):
+        by_id[row["id"]] = row
+    items = [present_proposal(row) for row in by_id.values()]
+    items.sort(key=proposal_sort_key)
+    return {"bot": bot_configured(), "proposals": items[:8]}
+
+
+def write_thresholds(doc):
+    global THRESH
+    THRESH_PATH.write_text(json.dumps(doc, indent=2) + "\n")
+    THRESH = doc
 
 
 @app.post("/api/learn/{proposal_id}/approve")
 def learn_approve(proposal_id: int):
-    global THRESH
     with db() as conn:
         row = conn.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
         if not row:
             raise HTTPException(404, "No proposal")
-        if row["status"] == "pending":
-            after = json.loads(row["after"])
-            THRESH_PATH.write_text(json.dumps(after, indent=2) + "\n")
-            THRESH = after
-            conn.execute("UPDATE proposals SET status='approved' WHERE id=?", (proposal_id,))
-    audit("human", "approve-rule", row["summary"])
-    return {"id": proposal_id, "status": "approved", "thresholds": THRESH, "tiers": tally(CATALOG["boston"])}
+        summary = row["summary"]
+        status = row["status"]
+        applied = False
+        if status == "pending":
+            if (row["source"] or "") == "bot" and row["change"]:
+                after = apply_change(json.loads(json.dumps(THRESH)), json.loads(row["change"]))
+            else:
+                after = json.loads(row["after"])
+            write_thresholds(after)
+            conn.execute(
+                "UPDATE proposals SET status='approved', after=? WHERE id=?",
+                (json.dumps(after), proposal_id),
+            )
+            status = "approved"
+            applied = True
+    if applied:
+        audit("human", "approve-rule", summary)
+    return {"id": proposal_id, "status": status, "thresholds": THRESH, "tiers": tally(CATALOG["boston"])}
+
+
+@app.post("/api/learn/{proposal_id}/reject")
+def learn_reject(proposal_id: int):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No proposal")
+        summary = row["summary"]
+        status = row["status"]
+        rejected = False
+        if status == "pending":
+            conn.execute("UPDATE proposals SET status='rejected' WHERE id=?", (proposal_id,))
+            status = "rejected"
+            rejected = True
+    if rejected:
+        audit("human", "reject-rule", summary)
+    return {"id": proposal_id, "status": status}
+
+
+@app.post("/api/bot/proposals")
+def bot_propose(body: BotProposalIn, authorization: str | None = Header(default=None)):
+    require_bot(authorization)
+    name = " ".join(body.bot_name.split())
+    reason = " ".join(body.reason.split())
+    rule = " ".join(body.rule.split())
+    if not name:
+        raise HTTPException(400, "bot_name is required")
+    if len(name) > 40:
+        raise HTTPException(400, "bot_name is too long")
+    if not reason:
+        raise HTTPException(400, "Reason is required")
+    if len(reason) > 400:
+        raise HTTPException(400, "Reason is too long")
+    if not rule:
+        raise HTTPException(400, "Rule is required")
+    if len(rule) > 80:
+        raise HTTPException(400, "Rule is too long")
+    change = normalize_change(body.change)
+    before = json.loads(json.dumps(THRESH))
+    after = apply_change(json.loads(json.dumps(before)), change)
+    summary = f"Proposed by Grok Bot {name}"
+    path = "wording.headsUp" if "wording" in change else change["path"]
+    detail = describe_change(change)
+    with db() as conn:
+        cur = conn.execute(
+            """INSERT INTO proposals
+               (ts, summary, path, before, after, status, reason, source, bot_name, rule, change, evidence)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                now(), summary, path, json.dumps(before), json.dumps(after), "pending", reason,
+                "bot", name, rule, json.dumps(change), json.dumps(body.evidence_feedback_ids),
+            ),
+        )
+        pid = cur.lastrowid
+    audit("grok-bot", "propose", f"{summary}. {detail}")
+    return {
+        "id": pid,
+        "status": "pending",
+        "summary": summary,
+        "detail": detail,
+        "reason": reason,
+        "rule": rule,
+        "change": change,
+        "bot_name": name,
+        "evidence_feedback_ids": body.evidence_feedback_ids,
+    }
+
+
+@app.get("/api/bot/feedback")
+def bot_feedback(since: str | None = None, authorization: str | None = Header(default=None)):
+    require_bot(authorization)
+    cutoff = parse_since(since) if since and since.strip() else None
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM feedback ORDER BY id ASC").fetchall()
+    events = []
+    for row in rows:
+        payload = event_from_row(row)
+        if cutoff is not None:
+            try:
+                stamp = parse_since(payload.get("ts") or row["ts"] or "")
+            except HTTPException:
+                continue
+            if stamp < cutoff:
+                continue
+        events.append(payload)
+    if cutoff is None:
+        events = events[-100:]
+    else:
+        events = events[:100]
+    return {"feedback": events}
 
 
 @app.get("/api/audit")
