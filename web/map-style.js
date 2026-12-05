@@ -243,12 +243,17 @@ window.MapStyle = (function () {
     el.style.setProperty("--delay", markerDelay(id));
     const plain = String(name || "School").replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g, "");
     const safe = plain.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-    el.title = plain;
-    el.setAttribute("aria-label", plain);
+    const allowed = ["heat", "air", "asthma", "water", "old-inspection"];
+    const seen = [];
+    (kinds || []).forEach((kind) => { if (allowed.indexOf(kind) >= 0 && seen.indexOf(kind) < 0) seen.push(kind); });
+    const extra = seen.length > 2 ? "+" + (seen.length - 2) : "";
+    const label = extra ? extra + " " + plain : plain;
+    el.title = label;
+    el.setAttribute("aria-label", label);
     if (dim) el.disabled = true;
     const face = markerImg("ks-marker-building", "markers/128/" + state + ".webp", "markers/128/" + state + ".png", 44, 44);
     const shadow = markerImg("ks-marker-shadow", "markers/shadow.webp", "markers/shadow.png", 36, 12);
-    el.innerHTML = '<span class="ks-marker-ring" aria-hidden="true"></span>' + shadow + face + issueBadges(state, kinds) + '<span class="kz-name">' + safe + "</span>";
+    el.innerHTML = '<span class="ks-marker-ring" aria-hidden="true"></span>' + shadow + face + issueBadges(state, kinds) + (extra ? " " : "") + '<span class="kz-name">' + safe + "</span>";
     return el;
   }
 
@@ -279,7 +284,7 @@ window.MapStyle = (function () {
     el.className = "kz-cluster kz-" + tier;
     const visible = String(count);
     const label = visible + (count === 1 ? " school" : " schools");
-    el.textContent = visible;
+    el.textContent = label;
     el.setAttribute("aria-label", label);
     el.title = label;
     return el;
