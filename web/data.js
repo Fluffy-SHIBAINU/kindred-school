@@ -6,7 +6,7 @@
    Drinking water: BPS SY2025-26 fixture PDFs.
    https://www.bostonpublicschools.org/students-families/bps-water/boston-school-water-quality
    BuildBPS ratings: public 2015-16 assessment. City Council cooling list: 2025 docket 0149.
-   Work orders and system labels marked SIMULATED are not real conditions. */
+   Work orders and system labels marked as sample files are not real conditions. */
 window.HS = {
   maAverage: 10.5,
   councilList: [
@@ -60,7 +60,7 @@ window.HS = {
         dns: false,
         plain: "Every listed fixture was sampled. The highest lead result is 1.2 µg/L, under the 15 µg/L action level. The highest copper result is 546 µg/L, under 1,300."
       },
-      simulated: "The simulated heating-distribution note says radiator valves are seized and some rooms overheat. That agrees with this morning’s real temperature readings. The simulated file also rates the boiler Poor.",
+      building_systems: "The sample heating-distribution note says radiator valves are seized and some rooms overheat. That agrees with this morning’s real temperature readings. The sample file also rates the boiler Poor.",
       why: "Seven rooms were at or above 78°F by 10 AM, including classrooms at 90°F and 89°F. The 2015 air-quality rating is Poor and ventilation is Replace. In the school-nurse file, 17.3% of students have asthma, the 92nd percentile in Massachusetts. Windows are the main ventilation.",
       flags: ["Rooms hot today", "Asthma 92nd percentile"]
     },
@@ -108,9 +108,9 @@ window.HS = {
         dns: false,
         plain: "Highest lead result is 0.7 µg/L, under the 15 µg/L action level. Highest copper is 725 µg/L, under 1,300. A few kitchen fixtures were not sampled because there was no ice, or the water was hot."
       },
-      simulated: "Simulated systems rate the boiler Good and the heating pipes Good. Simulated work orders from 2024 through 2026 include 98 Emergency HVAC tickets, with repeated lines “No heat building-wide” and boiler lockouts. Both sides are simulated. They conflict, so a person should review them before anyone treats the boiler rating as current.",
-      why: "Five rooms were at or above 78°F, and one classroom reached moderate CO2. A live sensor also reported 98,090 ppm; that reading is held out of the family number as a sensor fault. Air quality was rated Poor in 2015, and windows are the main ventilation. Simulated boiler ratings conflict with simulated no-heat work orders.",
-      flags: ["Sensor fault", "Rooms hot today", "Simulated conflict"]
+      building_systems: "Sample systems rate the boiler Good and the heating pipes Good. Sample work orders from 2024 through 2026 include 98 Emergency HVAC tickets, with repeated lines “No heat building-wide” and boiler lockouts. Both sides are sample. They conflict, so a person should review them before anyone treats the boiler rating as current.",
+      why: "Five rooms were at or above 78°F, and one classroom reached moderate CO2. A live sensor also reported 98,090 ppm; that reading is held out of the family number as a sensor fault. Air quality was rated Poor in 2015, and windows are the main ventilation. Sample boiler ratings conflict with sample no-heat work orders.",
+      flags: ["Sensor fault", "Rooms hot today", "Sample conflict"]
     },
     {
       id: "BPS-055",
@@ -149,7 +149,7 @@ window.HS = {
         dns: true,
         plain: "Sampled fountains are under the lead action level. Three fixtures were not sampled: WF-1B no flow, WF-6B no flow, and WF-8B no power and no flow."
       },
-      simulated: null,
+      building_systems: null,
       why: "Mather is on the City Council list for inadequate cooling. The 2015 air-quality and educational ventilation ratings are Deficient, and ventilation distribution is Replace. Three drinking-water fixtures had no flow. Student asthma is 14.7%, the 83rd percentile. Classrooms were not hot at 10 AM today.",
       flags: ["Cooling list", "Fountain out", "Air rated Deficient"]
     },
@@ -194,7 +194,7 @@ window.HS = {
         dns: false,
         plain: "No Josiah Quincy drinking-water PDF is in the public SY2025–26 folder of 110 school tables. That is a gap in this folder, not a test result."
       },
-      simulated: "Simulated systems rate the boiler Good and the heating pipes Poor, with a note that steam traps are failing and heat is uneven. Simulated records are not a real work-order history. The uneven-heat note points the same direction as this morning’s real room temperatures.",
+      building_systems: "Sample systems rate the boiler Good and the heating pipes Poor, with a note that steam traps are failing and heat is uneven. Sample records are not a real work-order history. The uneven-heat note points the same direction as this morning’s real room temperatures.",
       why: "Five rooms were at or above 78°F this morning even though the building has central HVAC and carbon dioxide looked typical. Student asthma is 18.2%, the 93rd percentile. The public SY2025–26 water folder has no table for this school.",
       flags: ["Rooms hot today", "Asthma 93rd percentile", "Water file missing"]
     },
@@ -236,7 +236,7 @@ window.HS = {
         dns: true,
         plain: "The highest lead result is 1.4 µg/L, under the 15 µg/L action level. Four bubblers were not sampled because they did not work: WF-1B, WF-2B, WF-5B, and WF-7B."
       },
-      simulated: null,
+      building_systems: null,
       why: "Kenny is on the City Council cooling list, windows are the main ventilation, and the 2015 air-quality rating is Poor. One classroom was at 1,101 ppm CO2 this morning. Four fountains did not work on the last water test. Student asthma, 10.8%, is near the state average. The building file’s DESE code does not match the nurse file.",
       flags: ["Cooling list", "Fountain out", "DESE code check"]
     },
@@ -277,7 +277,7 @@ window.HS = {
         dns: true,
         plain: "Highest lead result is 2.1 µg/L, under the 15 µg/L action level. Fountains WF-5F and WF-5B were not sampled: “Didn’t work.”"
       },
-      simulated: null,
+      building_systems: null,
       why: "Bates is on the City Council cooling list, with a Poor 2015 air-quality rating. Student asthma is 15.8%, the 87th percentile. Two fountains did not work on the February 2026 test. Classrooms were cool at 10 AM today, which does not answer summer cooling.",
       flags: ["Cooling list", "Fountain out", "Asthma 87th percentile"]
     },
@@ -315,7 +315,7 @@ window.HS = {
         dns: false,
         plain: "No Samuel Adams drinking-water PDF is in the public SY2025–26 folder of 110 school tables."
       },
-      simulated: null,
+      building_systems: null,
       why: "The 2015 overall condition is Poor, air quality and educational ventilation are Deficient, and ventilation distribution is Replace. Windows are the main ventilation. This morning’s classrooms were in the typical CO2 and temperature bands. Student asthma is 11.5%, near the state average. The public water folder has no table for this school.",
       flags: ["2015 condition Poor", "Air rated Deficient", "Water file missing"]
     },
@@ -356,7 +356,7 @@ window.HS = {
         dns: false,
         plain: "Every listed fixture was sampled. Lead results are under the lab’s 1.0 µg/L detection limit and under the 15 µg/L action level."
       },
-      simulated: null,
+      building_systems: null,
       why: "Otis is on the City Council cooling list. Ventilation was rated Replace in 2015 and air quality Poor, in a 1905 building where windows are the main ventilation. This morning’s fresh classroom readings were in the typical band. Five CO2 sensors were offline. Student asthma is 12.5%.",
       flags: ["Cooling list", "Sensors offline", "Ventilation Replace"]
     },
@@ -398,7 +398,7 @@ window.HS = {
         dns: true,
         plain: "Highest lead result is 1.5 µg/L, under the 15 µg/L action level. Fountain WF-1B was not sampled: “No flow, covered in paint.”"
       },
-      simulated: null,
+      building_systems: null,
       why: "An 1892 building rated Poor overall, with Deficient 2015 air quality and ventilation rated Replace. It is on the City Council cooling list. One fountain was covered in paint and had no flow. The K–8 asthma file has no row for this school. Only eight CO2 sensors were fresh this morning, all in the typical band.",
       flags: ["Cooling list", "Fountain out", "2015 condition Poor", "Asthma file gap"]
     },
@@ -439,7 +439,7 @@ window.HS = {
         dns: true,
         plain: "Highest lead result is 2.9 µg/L, under the 15 µg/L action level. The sheet’s detection limit is 1.0 µg/L. Fountains WF-12F and WF-12B were not sampled: “Didn’t work.”"
       },
-      simulated: null,
+      building_systems: null,
       why: "Today’s classroom air and temperature are in the typical band, and the 2015 air-quality rating is Good. Student asthma is still 17.1%, the 91st percentile, with a low-income share of 88%. A calm sensor morning is not a low asthma burden. Two fountains did not work on the last water test, and eight sensors were offline.",
       flags: ["Asthma 91st percentile", "Fountain out"]
     }
@@ -478,7 +478,7 @@ window.HS = {
     ["Pediatric asthma", "Real. MA DPH school-nurse file, 121 Boston rows.", "Real. Same file, about 1,565 Massachusetts schools.", "Coming later"],
     ["Drinking-water lead by fixture", "Real. BPS SY2025–26 PDFs, 110 schools. Eight are read on these cards.", "District fixture results needed. MassDEP’s sampling program is statewide and mostly outside BPS.", "Coming later"],
     ["Neighborhood adult asthma", "Real context. CDC PLACES 2025 by census tract. Not the student rate.", "Same national file. Not drawn on the state screen in this draft.", "Coming later"],
-    ["Work orders and current system ratings", "Simulated stand-in, labeled on every use.", "District data needed.", "Coming later"],
+    ["Work orders and current system ratings", "Sample stand-in, labeled on every use.", "District data needed.", "Coming later"],
     ["Outdoor heat forecast", "Not drawn in this draft. NWS can supply it.", "Not drawn. NWS api.weather.gov needs no key.", "Coming later"]
   ]
 };

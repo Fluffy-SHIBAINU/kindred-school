@@ -360,7 +360,7 @@ def main():
         else:
             heat["limited"] = False
         if wo[bid] >= 40 and systems.get(bid, {}).get("Boiler / heating plant") == "Good":
-            data_notes.append(f"Simulated boiler is rated Good, and the simulated file has {wo[bid]} Emergency HVAC tickets since 2024. Both sides are simulated. They conflict.")
+            data_notes.append(f"Sample boiler file is rated Good, and the sample file has {wo[bid]} Emergency HVAC tickets since 2024. Both sides are sample files. They conflict.")
         if dese_note:
             data_notes.append(dese_note)
 
@@ -420,7 +420,7 @@ def main():
             "buildbps": bb,
             "dataNotes": data_notes,
             "issues": issues,
-            "simulated": {k: systems.get(bid, {}).get(k) for k in ("Boiler / heating plant", "Cooling", "Ventilation / air handling") if systems.get(bid, {}).get(k)},
+            "building_systems": {k: systems.get(bid, {}).get(k) for k in ("Boiler / heating plant", "Cooling", "Ventilation / air handling") if systems.get(bid, {}).get(k)},
         }
         rec["score"] = score_of(rec)
         boston.append(rec)
@@ -468,7 +468,7 @@ def main():
             "heat": "Any room at or above 78°F this morning, or cooling is missing: TerraBase HVAC is Not Applicable or Supplementary / Limited, or the school is on City Council 2025 docket 0149.",
             "asthma": "School-nurse prevalence at or above the 75th percentile in Massachusetts. The state average in the file is 10.5%.",
             "water": "A fixture could not be sampled, lead is at or above 15 µg/L, or the public SY2025–26 folder has no table for the building.",
-            "data": "A CO2 reading above 5,000 ppm, no fresh sensor, a school-code disagreement, or a simulated boiler rated Good beside 40 or more simulated Emergency HVAC tickets since 2024.",
+            "data": "A CO2 reading above 5,000 ppm, no fresh sensor, a school-code disagreement, or a sample boiler file rated Good beside 40 or more sample Emergency HVAC tickets since 2024.",
         },
         "boston": boston,
         "massachusetts": ma,

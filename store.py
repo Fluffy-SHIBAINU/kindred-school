@@ -28,9 +28,10 @@ class Row(dict):
 
 
 class Cursor:
-    def __init__(self, rows, lastrowid=None):
+    def __init__(self, rows, lastrowid=None, rowcount=0):
         self._rows = rows or []
         self.lastrowid = lastrowid
+        self.rowcount = rowcount
 
     def fetchone(self):
         return self._rows[0] if self._rows else None
@@ -70,6 +71,7 @@ class Connection:
         cur.execute(statement, tuple(params or ()))
         last = None
         rows = []
+        count = cur.rowcount if cur.rowcount is not None else 0
         if returning:
             got = cur.fetchone()
             last = got[0] if got else None
@@ -78,7 +80,7 @@ class Connection:
             rows = [Row(zip(cols, rec)) for rec in cur.fetchall()]
         elif not self.postgres:
             last = cur.lastrowid
-        return Cursor(rows, last)
+        return Cursor(rows, last, count)
 
     def executescript(self, script):
         for part in script.split(";"):
