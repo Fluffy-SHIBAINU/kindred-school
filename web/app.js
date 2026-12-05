@@ -414,8 +414,8 @@
     return (LIFE.issues || []).filter((item) => item.status !== "notified").slice().sort((a, b) => a.id - b.id);
   }
   function builderJobs() {
-    const live = ["assigned", "quote_draft", "quote_ok", "done_draft", "done", "recheck_draft", "recheck", "resolve_draft", "resolved", "notice_draft"];
-    return (LIFE.issues || []).filter((item) => item.builder && live.indexOf(item.status) >= 0);
+    const live = ["assigned", "in_progress", "scheduled", "quote_draft", "quote_ok", "done_draft", "done", "recheck_draft", "recheck", "resolve_draft", "resolved", "notice_draft", "open"];
+    return (LIFE.issues || []).filter((item) => live.indexOf(item.status) >= 0 || item.builder);
   }
   const ICON_BY_LABEL = {
     "Alert me": "alert-me",
@@ -1009,23 +1009,53 @@
       { act: "recheck", issue: issue.id, label: "Request a re-check", suggest: issue.suggested === "recheck" }
     ]);
   }
+  function builderProfile() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem("hs-builder-profile") || "{}"); } catch (e) { /* private mode */ }
+    return {
+      name: saved.name || "P.J. Kennedy & Sons",
+      trades: saved.trades || "HVAC, plumbing/water, electrical",
+      area: saved.area || "Boston and nearby",
+      photo: saved.photo || ""
+    };
+  }
+  function businessCard() {
+    const profile = builderProfile();
+    if (state.editBusiness) {
+      return '<article class="verdict"><p class="verdict-line">Your business</p>' +
+        '<label class="note">Name<input id="biz-name" value="' + esc(profile.name) + '"></label>' +
+        '<label class="note">Trades<input id="biz-trades" value="' + esc(profile.trades) + '"></label>' +
+        '<label class="note">Service area<input id="biz-area" value="' + esc(profile.area) + '"></label>' +
+        pilotButtons([{ act: "save-business", label: "Save profile", suggest: true }]) + "</article>";
+    }
+    return '<article class="verdict"><p class="verdict-line">Your business</p><p><strong>' + esc(profile.name) + "</strong></p>" +
+      "<p>" + esc(profile.trades) + "</p><p class=\"note\">" + esc(profile.area) + "</p>" +
+      (profile.photo ? '<img class="job-photo" alt="" src="' + esc(profile.photo) + '">' : '<p class="note">Photo on file for the demo.</p>') +
+      pilotButtons([{ act: "edit-business", label: "Edit profile" }]) + "</article>";
+  }
+  function jobCard(job, openJob) {
+    return '<article class="req"><p><strong>' + esc(job.schoolName) + "</strong> " + (openJob ? '<span class="pill pill-sent">Open</span>' : '<span class="pill pill-in_progress">Assigned</span>') + "</p>" +
+      "<p>" + esc(job.title) + "</p><p class=\"note\">" + esc(job.builder || "No builder yet") + " · " + esc(job.statusLine || job.status) + "</p>" +
+      builderButtons(job) + "</article>";
+  }
   function builderPanel() {
+    const jobs = builderJobs();
+    const assigned = jobs.filter((job) => job.builder);
+    const open = jobs.filter((job) => !job.builder);
+    const lists = '<div class="block"><h3>Assigned</h3>' + (assigned.map((job) => jobCard(job, false)).join("") || "<p>No assigned job yet.</p>") + "</div>" +
+      '<div class="block"><h3>Open jobs</h3>' + (open.map((job) => jobCard(job, true)).join("") || "<p>No open job yet.</p>") + "</div>";
     const picked = state.selected ? byId(state.selected) : null;
     if (picked) {
       const sensor = plainStatus(picked);
-      return panelShell("Builder", picked.name, sensor.label, sensor.why, evidenceBlock(picked) + '<p><button type="button" class="textish" data-act="citywide">All jobs</button></p>');
+      return panelShell("Builder", picked.name, sensor.label, sensor.why, evidenceBlock(picked) + '<p><button type="button" class="textish" data-act="citywide">All jobs</button></p>' + businessCard() + lists);
     }
-    const job = builderJobs()[0];
-    if (!job) {
-      return panelShell("Builder", LIFE.builderName || "Builder", "No job yet", "When the district assigns a repair, it shows up here.", "");
-    }
+    const lead = assigned[0] || open[0];
     return panelShell(
-      "Builder · " + (job.builder || LIFE.builderName || ""),
-      job.schoolName,
-      job.suggested === "approve" ? "Ready for you" : job.title,
-      job.address ? "Where: " + job.address : job.statusLine,
-      "<p>What: " + esc(job.title) + "</p><p>Why: " + esc(job.detail) + "</p>" +
-      builderButtons(job) + staleBlock(byId(job.schoolId)) + photoHtml(job) + evidenceBlock(byId(job.schoolId))
+      "Builder",
+      builderProfile().name,
+      lead ? lead.title : "Jobs are on the way",
+      lead ? (lead.schoolName + ". " + (lead.statusLine || "")) : "Assigned and open work shows up here.",
+      businessCard() + lists
     );
   }
   function renderPanel() {
@@ -1602,6 +1632,23 @@
     const act = t.dataset.act;
     const id = t.dataset.issue;
     state.banner = "";
+    if (act === "edit-business") {
+      state.editBusiness = true;
+      renderPanel();
+      return;
+    }
+    if (act === "save-business") {
+      const profile = {
+        name: (document.getElementById("biz-name") || {}).value || "",
+        trades: (document.getElementById("biz-trades") || {}).value || "",
+        area: (document.getElementById("biz-area") || {}).value || "",
+        photo: builderProfile().photo || ""
+      };
+      try { localStorage.setItem("hs-builder-profile", JSON.stringify(profile)); } catch (e) { /* private mode */ }
+      state.editBusiness = false;
+      renderPanel();
+      return;
+    }
     if (act === "citywide") {
       state.selected = null;
       state.hidePanel = false;

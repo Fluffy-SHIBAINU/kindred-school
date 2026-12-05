@@ -776,6 +776,7 @@ def startup():
     init_db()
     load_catalog()
     seed_issue()
+    seed_builder_jobs()
     seed_repair_request()
     seed_care()
     seed_notices()
@@ -1057,7 +1058,7 @@ def bot_propose(body: BotProposalIn, authorization: str | None = Header(default=
             ),
         )
         pid = cur.lastrowid
-    audit("grok-bot", "propose", f"{summary}. {detail}")
+    audit("kindred-ai-bot", "propose", f"{summary}. {detail}")
     return {
         "id": pid,
         "status": "pending",
@@ -1103,6 +1104,8 @@ STATUS_LINE = {
     "budget_ok": "The budget is approved. Assign a builder.",
     "assign_draft": "The assignment is ready to approve.",
     "assigned": "A builder has this job.",
+    "in_progress": "Work is underway.",
+    "scheduled": "A visit is on the calendar.",
     "quote_draft": "The quote is ready to approve.",
     "quote_ok": "The quote is approved. The work can be marked done.",
     "done_draft": "The finished note is ready to approve.",
@@ -1140,6 +1143,8 @@ def suggested_action(status):
         "budget_ok": "assign",
         "assign_draft": "approve",
         "assigned": "quote",
+        "in_progress": "quote",
+        "scheduled": "quote",
         "quote_draft": "approve",
         "quote_ok": "done",
         "done_draft": "approve",
@@ -1215,6 +1220,30 @@ def seed_issue():
             (iso_now(), school["id"], title, issue_detail(tone), "open", "", "", "", "", 100),
         )
     audit("monitor", "seed", f"Demo issue at {school['name']}: {title}")
+
+
+def seed_builder_jobs():
+    specs = [
+        ("BPS-107", "Cooling repair at Hernandez", "Classrooms ran hot. This job is assigned.", "in_progress", "P.J. Kennedy & Sons", 96),
+        ("BPS-106", "Ventilation at Burke High", "A visit is scheduled for ventilation.", "scheduled", "Commercial Air Control", 80),
+        ("BPS-107", "Open quote: classroom air", "District approved. No builder is assigned yet.", "assigned", "", 70),
+        ("BPS-031", "Open re-check: finished repair", "Work is marked done and waiting for a re-check.", "done", "", 40),
+    ]
+    added = []
+    with db() as conn:
+        have = {row["title"] for row in conn.execute("SELECT title FROM issues").fetchall()}
+        for school_id, title, detail, status, builder, urgency in specs:
+            if title in have:
+                continue
+            conn.execute(
+                """INSERT INTO issues
+                   (ts, school_id, title, detail, status, builder, photo, draft_action, draft_body, urgency)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (iso_now(), school_id, title, detail, status, builder, "", "", "", urgency),
+            )
+            added.append(f"{status} {title}")
+    for line in added:
+        audit("monitor", "seed-job", line)
 
 
 def public_issue(row):
@@ -1304,6 +1333,8 @@ def lifecycle_draft(issue_id: int, body: ActIn):
         raise HTTPException(400, "Unknown step")
     required, draft_status, _approved, refusal = spec
     row = load_issue(issue_id)
+    if action == "quote" and row["status"] in ("assigned", "in_progress", "scheduled"):
+        required = row["status"]
     if row["status"] == draft_status and row["draft_action"] == action:
         return public_issue(row)
     if row["status"] != required:
@@ -1356,6 +1387,7 @@ REQUEST_TRADES = {
 }
 SEED_REQUEST_TYPES = {"cooling_repair", "ventilation_fix"}
 HVAC_SEED_TYPES = {"cooling_repair", "ventilation_fix", "heating_repair", "reinspection"}
+EXAMPLE_SEED_TYPES = {"water_fix", "asthma_triggers"}
 
 
 class RepairIn(BaseModel):
@@ -1468,6 +1500,53 @@ def public_repair(row):
         "builders": builders,
         "researched_by": row["researched_by"] or "",
     }
+
+
+def kindred_credit(value):
+    text = (value or "").strip()
+    if not text or "grok" in text.lower() or "spacexai" in text.lower():
+        return "Kindred AI Bot"
+    return text
+
+
+def example_seed_builders(school_code, issue, evidence_text, request_type):
+    school = find_school(school_code) or {}
+    school_name = school.get("name") or school_code
+    address = (school.get("address") or "").strip()
+    evidence_line = (evidence_text or "").strip() or issue
+    note = "example – verify before sending"
+    if request_type == "water_fix":
+        firms = [
+            ("Example Plumbing Co.", "licensed MA plumber", "A stand-in for a licensed Massachusetts plumber."),
+            ("Example Water Lab", "water testing lab", "A stand-in for a certified drinking-water lab."),
+        ]
+    else:
+        firms = [
+            ("Example IAQ Remediation", "IAQ / asthma-trigger remediation", "A stand-in for indoor-air, mold, and pest cleanup."),
+            ("Example Trigger Cleanup", "IAQ / asthma-trigger remediation", "A stand-in for asthma-trigger remediation."),
+        ]
+    out = []
+    for name, trade, why in firms:
+        out.append({
+            "name": name,
+            "trade": trade,
+            "why": note + ". " + why,
+            "website": "",
+            "phone": "",
+            "email": "",
+            "source_url": "",
+            "status": "ready",
+            "letter": {
+                "to": "",
+                "subject": f"Request for a quote — {issue} at {school_name}",
+                "body": (
+                    f"{school_name}\n{address}\n\nDear {name},\n\n"
+                    f"{note}. We are asking for a quote for {issue} at {school_name}.\n\n"
+                    f"{evidence_line}\n\nSincerely,\n{school_name}"
+                ),
+            },
+        })
+    return out
 
 
 def templated_seed_builders(school_code, issue, evidence_text):
@@ -1593,7 +1672,12 @@ def create_repair_request(body: RepairIn):
     if request_type and request_type not in REQUEST_TRADES:
         raise HTTPException(400, "Unknown request_type")
     trade = (body.trade or "").strip() or REQUEST_TRADES.get(request_type, "")
-    builders = templated_seed_builders(code, issue, evidence_text) if request_type in HVAC_SEED_TYPES else []
+    if request_type in HVAC_SEED_TYPES:
+        builders = templated_seed_builders(code, issue, evidence_text)
+    elif request_type in EXAMPLE_SEED_TYPES:
+        builders = example_seed_builders(code, issue, evidence_text, request_type)
+    else:
+        builders = []
     if builders:
         saved = insert_repair(
             code, issue, evidence_text, builders, "Kindred AI Bot",
@@ -2056,11 +2140,11 @@ def bot_repair_builders(request_id: int, body: BuildersIn, authorization: str | 
             raise HTTPException(404, "No repair request")
         conn.execute(
             "UPDATE repair_requests SET status='builders_ready', builders=?, researched_by=? WHERE id=?",
-            (json.dumps(cleaned), (body.researched_by or "").strip(), request_id),
+            (json.dumps(cleaned), kindred_credit(body.researched_by), request_id),
         )
         row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
     saved = public_repair(row)
-    audit("grok-bot", "builders", f"#{request_id} {len(cleaned)} builders")
+    audit("kindred-ai-bot", "builders", f"#{request_id} {len(cleaned)} builders")
     return saved
 
 
