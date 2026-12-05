@@ -27,12 +27,7 @@
         <button type="button" id="region-boston" data-region="boston">Boston</button>
         <button type="button" id="region-ma" data-region="ma">Massachusetts</button>
       </div>
-      <div class="pills roles" role="group" aria-label="Who is looking">
-        <button type="button" id="mode-parent" data-mode="parent">Parent</button>
-        <button type="button" id="mode-school" data-mode="school">School Admin</button>
-        <button type="button" id="mode-admin" data-mode="admin">Admin</button>
-        <button type="button" id="mode-builder" data-mode="builder">Builder</button>
-      </div>
+      <button type="button" id="role-chip" class="role-chip">Viewing as Parent · change</button>
     </div>
   </header>
   <div class="toolbar">
@@ -50,7 +45,7 @@
     <p id="count" class="micro"></p>
     <button type="button" class="light" id="refresh-air">Refresh air</button>
   </div>
-  <p class="disclaimer">Public readings, plus a few simulated files labeled as such. Not BPS policy. Not medical advice. A child’s asthma note stays on this device.</p>
+  <p class="disclaimer">Public readings, plus a few simulated files labeled as such. Not BPS policy. Not medical advice. A child’s asthma note stays on this device. <a class="demo-admin" href="/map?role=admin">District admin</a></p>
   <div class="stage">
     <div id="map" role="application" aria-label="School map"></div>
     <aside id="rank" hidden></aside>
@@ -61,6 +56,26 @@
     </aside>
     <div id="legend"></div>
   </div>
+  <dialog id="who">
+    <form method="dialog">
+      <h2>Who are you?</h2>
+      <p class="note">We’ll show the actions that fit. You can change this later.</p>
+      <div class="who-choices">
+        <button type="button" data-pick="parent">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="18" r="8" fill="#F6D7A8" stroke="#111" stroke-width="2"/><path d="M16 52c2-12 10-16 16-16s14 4 16 16" fill="#D7E3EA" stroke="#111" stroke-width="2"/></svg>
+          I’m a parent
+        </button>
+        <button type="button" data-pick="school">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 28 L32 10 L56 28 V52 H8 Z" fill="#F7D7C8" stroke="#111" stroke-width="2"/><rect x="28" y="36" width="8" height="16" fill="#fff" stroke="#111"/></svg>
+          I work at a school
+        </button>
+        <button type="button" data-pick="builder">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 40 L28 26 L36 34 L22 48 Z" fill="#FFD23F" stroke="#111" stroke-width="2"/><path d="M36 34 L46 24" stroke="#111" stroke-width="3" stroke-linecap="round"/></svg>
+          I’m a builder / contractor
+        </button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="letter">
     <form method="dialog">
       <header class="dialog-head">

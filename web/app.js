@@ -23,9 +23,13 @@
     banner: ""
   };
   try { state.asthma = localStorage.getItem("hs-asthma") === "1"; } catch (e) { /* private mode */ }
+  let hadSavedRole = false;
   try {
     const role = localStorage.getItem("hs-role");
-    if (role === "parent" || role === "school" || role === "admin" || role === "builder") state.mode = role;
+    if (role === "parent" || role === "school" || role === "admin" || role === "builder") {
+      state.mode = role;
+      hadSavedRole = true;
+    }
     state.childSchool = localStorage.getItem("hs-child") || "";
     state.mySchool = localStorage.getItem("hs-my-school") || "";
   } catch (e) { /* private mode */ }
@@ -204,7 +208,7 @@
     return '<span class="badge ' + kind + '">' + esc(label) + "</span>";
   }
   function fb(key) {
-    if (state.mode !== "school" && state.mode !== "admin") return "";
+    if (state.mode !== "admin") return "";
     const cur = state.feedback[key] || "";
     return '<div class="fb" role="group" aria-label="Feedback">' +
       ["Correct", "Wrong", "Needs edit", "Missing evidence"].map((label) =>
@@ -295,7 +299,7 @@
     if (s.buildbps) {
       blocks.push('<div class="block"><h3>2015 visit ' + badge("", "Real") + "</h3><p>Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ". That visit is ten years old.</p></div>");
     }
-    if (s.simulated && Object.keys(s.simulated).length) {
+    if (state.mode === "admin" && s.simulated && Object.keys(s.simulated).length) {
       const bits = Object.entries(s.simulated).map(([k, v]) => k.split(" / ")[0] + " " + v).join(". ");
       blocks.push('<div class="block"><h3>Simulated file ' + badge("sim", "Simulated") + "</h3><p>" + esc(bits) + ". Not a real work-order system.</p></div>");
     }
@@ -305,7 +309,7 @@
   function draftBox(draft, approveId) {
     if (!draft) return "";
     const sent = draft.status === "sent";
-    return '<div class="phone" id="phone"><p class="from">Drafted by Kindred AI School</p><p>" + esc(draft.body) + "</p>" +
+    return '<div class="phone" id="phone"><p class="from">Drafted by Kindred AI School</p><p>' + esc(draft.body) + "</p>" +
       (sent ? '<p class="note">Approved. Written to the audit log. Nothing was emailed.</p>' : '<button type="button" class="dark" id="' + approveId + '">Approve</button>') +
       fb(draft.kind + ":" + draft.id) + "</div>";
   }
@@ -814,6 +818,11 @@
     document.querySelectorAll("[data-filter]").forEach((btn) => {
       btn.setAttribute("aria-pressed", String(state.filters.has(btn.dataset.filter)));
     });
+    const chip = document.getElementById("role-chip");
+    if (chip) {
+      const name = { parent: "Parent", school: "School", builder: "Builder", admin: "Admin" }[state.mode] || "Parent";
+      chip.textContent = "Viewing as " + name + " · change";
+    }
     const learned = document.getElementById("learned");
     if (learned) learned.hidden = true;
   }
@@ -866,9 +875,45 @@
     redraw();
   }
 
+  let rolePicked = false;
+  function openWho() {
+    const dlg = document.getElementById("who");
+    if (!dlg) return;
+    rolePicked = false;
+    document.body.classList.add("who-open");
+    if (!dlg.open) dlg.showModal();
+  }
+  function pickRole(mode) {
+    rolePicked = true;
+    state.mode = mode;
+    hadSavedRole = true;
+    try { localStorage.setItem("hs-role", mode); } catch (e) { /* private mode */ }
+    const dlg = document.getElementById("who");
+    if (dlg && dlg.open) dlg.close();
+    paintChrome();
+    redraw();
+  }
+  const whoDlg = document.getElementById("who");
+  if (whoDlg) {
+    whoDlg.addEventListener("close", () => {
+      document.body.classList.remove("who-open");
+      if (!rolePicked) pickRole("parent");
+    });
+    whoDlg.addEventListener("click", (ev) => {
+      if (ev.target === whoDlg) whoDlg.close();
+    });
+  }
   document.body.addEventListener("click", (event) => {
     const t = event.target.closest("button");
     if (!t) return;
+    if (t.id === "role-chip") {
+      openWho();
+      return;
+    }
+    if (t.dataset.pick) {
+      pickRole(t.dataset.pick);
+      return;
+    }
     if (t.dataset.region) {
       state.region = t.dataset.region;
       state.selected = null;
@@ -1234,8 +1279,15 @@
       state.mySchool = LIFE.demoSchoolId;
       try { localStorage.setItem("hs-my-school", state.mySchool); } catch (e) { /* private mode */ }
     }
+    const asked = new URLSearchParams(location.search).get("role");
+    if (asked === "parent" || asked === "school" || asked === "builder" || asked === "admin") {
+      state.mode = asked;
+      hadSavedRole = true;
+      try { localStorage.setItem("hs-role", asked); } catch (e) { /* private mode */ }
+    }
     bootMap();
     loadLearned();
+    if (!hadSavedRole) openWho();
     window.HSAPP = { open: open, state: state, tierOf: tierOf, schools: schools };
   }).catch(() => {
     document.getElementById("count").textContent = "The school file did not load.";
