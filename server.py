@@ -774,6 +774,7 @@ def startup():
     seed_issue()
     seed_repair_request()
     seed_care()
+    seed_notices()
     audit("monitor", "startup", f"Catalog loaded from {CATALOG.get('source')}.")
 
 
@@ -1769,7 +1770,89 @@ def send_care(request_id: int, body: CareSend | None = None):
         row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
     saved = public_care(row)
     audit("human", "send", f"Sent #{request_id} to {saved['recipient']}. Nothing was emailed.")
+    schedule_care_reply(request_id)
     return saved
+
+
+def reply_line(action):
+    if action == "air_check":
+        return "Facilities replied to your air-check request"
+    labels = {
+        "records": "records",
+        "committee": "School Committee",
+        "inspection": "inspection",
+        "sensor": "sensor",
+        "tell": "parent note",
+        "quote": "quote",
+    }
+    return "Facilities replied to your " + labels.get(action, "request") + " request"
+
+
+def add_notice(text, request_id=None):
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO notices (ts, audience, text, request_id, seen) VALUES (?,?,?,?,0)",
+            (clock_now(), "all", text, request_id),
+        )
+
+
+def reply_care(request_id):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
+        if not row or row["status"] != "sent":
+            return None
+        try:
+            times = json.loads(row["step_times"] or "{}")
+        except json.JSONDecodeError:
+            times = {}
+        times["responded"] = clock_now()
+        conn.execute(
+            "UPDATE care_requests SET status='responded', step_times=? WHERE id=? AND status='sent'",
+            (json.dumps(times), request_id),
+        )
+        changed = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
+    if not changed or changed["status"] != "responded":
+        return None
+    add_notice(reply_line(changed["action"]), request_id)
+    return public_care(changed)
+
+
+def schedule_care_reply(request_id):
+    def run():
+        time.sleep(10)
+        try:
+            reply_care(request_id)
+        except Exception as exc:
+            log.warning("care reply failed: %s", exc)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def seed_notices():
+    with db() as conn:
+        count = conn.execute("SELECT COUNT(*) AS n FROM notices").fetchone()["n"]
+    if count:
+        return
+    for text in (
+        "Room 204 is back to normal",
+        "Facilities received the records request for Hernandez K-8",
+        "A repair at Hernandez K-8 is ready for a quote",
+    ):
+        add_notice(text)
+    audit("monitor", "seed-notices", "Seeded demo notifications.")
+
+
+@app.get("/api/notices")
+def list_notices():
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM notices ORDER BY id DESC LIMIT 20").fetchall()
+    return {"notices": [{"id": r["id"], "ts": r["ts"], "text": r["text"], "request_id": r["request_id"], "seen": bool(r["seen"])} for r in rows]}
+
+
+@app.post("/api/notices/seen")
+def see_notices():
+    with db() as conn:
+        conn.execute("UPDATE notices SET seen=1 WHERE seen=0")
+    return list_notices()
 
 
 @app.post("/api/bot/repair-requests/{request_id}/builders")

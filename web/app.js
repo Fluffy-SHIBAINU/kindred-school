@@ -49,6 +49,7 @@
   let LEARN = [];
   let REPAIRS = [];
   let CARE = [];
+  let NOTICES = [];
   let map, cluster;
 
   function esc(v) {
@@ -680,6 +681,37 @@
   function schoolWorkCard(s) {
     return '<article class="verdict watch"><p class="verdict-line">What you can do</p><p>Kindred AI Bot drafts the note. You approve it.</p>' + flowSlot(s, "school") + "</article>";
   }
+  function paintBell() {
+    const count = NOTICES.filter((item) => !item.seen).length;
+    const badge = document.getElementById("bell-count");
+    const bell = document.getElementById("bell");
+    if (!badge || !bell) return;
+    badge.hidden = count === 0;
+    badge.textContent = String(count);
+    bell.setAttribute("aria-label", count ? count + " notifications" : "Notifications");
+  }
+  function renderBellMenu() {
+    const menu = document.getElementById("bell-menu");
+    if (!menu || menu.hidden) return;
+    menu.innerHTML = NOTICES.length
+      ? NOTICES.slice(0, 8).map((item) => "<p>" + esc(item.text) + "<small>" + esc(item.ts || "") + "</small></p>").join("")
+      : "<p>No updates yet.</p>";
+  }
+  function refreshCare() {
+    const before = {};
+    (CARE || []).forEach((item) => { before[item.id] = item.status; });
+    return Promise.all([
+      fetch("/api/care").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] })),
+      fetch("/api/notices").then((r) => r.ok ? r.json() : { notices: [] }).catch(() => ({ notices: [] }))
+    ]).then((pair) => {
+      CARE = pair[0].requests || [];
+      NOTICES = pair[1].notices || [];
+      paintBell();
+      renderBellMenu();
+      const changed = CARE.some((item) => before[item.id] && before[item.id] !== item.status);
+      if (changed) renderPanel();
+    }).catch(() => {});
+  }
   function upsertCare(row) {
     const next = (CARE || []).filter((item) => item.id !== row.id);
     next.unshift(row);
@@ -1168,6 +1200,21 @@
       scroller.scrollTo({ left: index * step, behavior: "smooth" });
       return;
     }
+    if (t.id === "bell") {
+      const menu = document.getElementById("bell-menu");
+      if (!menu) return;
+      const open = menu.hidden;
+      menu.hidden = !open;
+      t.setAttribute("aria-expanded", String(open));
+      if (open) {
+        renderBellMenu();
+        api("/api/notices/seen", {}).then((data) => {
+          NOTICES = data.notices || NOTICES;
+          paintBell();
+        }).catch(() => {});
+      }
+      return;
+    }
     if (t.id === "role-chip") {
       if (state.mode === "parent" || state.mode === "school") openSchools();
       else openWho();
@@ -1563,13 +1610,17 @@
     fetch("/api/thresholds").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("thresholds.json").then((r) => r.json())),
     fetch("/api/lifecycle").then((r) => r.ok ? r.json() : { issues: [], demoSchoolId: "" }).catch(() => ({ issues: [], demoSchoolId: "" })),
     fetch("/api/repair-requests").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] })),
-    fetch("/api/care").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] }))
+    fetch("/api/care").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] })),
+    fetch("/api/notices").then((r) => r.ok ? r.json() : { notices: [] }).catch(() => ({ notices: [] }))
   ]).then((pair) => {
     DATA = pair[0];
     T = pair[1];
     LIFE = pair[2] || LIFE;
     REPAIRS = (pair[3] && pair[3].requests) || [];
     CARE = (pair[4] && pair[4].requests) || [];
+    NOTICES = (pair[5] && pair[5].notices) || [];
+    paintBell();
+    setInterval(refreshCare, 4000);
     const asked = new URLSearchParams(location.search).get("role");
     if (asked === "parent" || asked === "school" || asked === "builder" || asked === "admin") {
       state.mode = asked;
