@@ -96,6 +96,7 @@ button { cursor: pointer; }
 .pin { background: transparent; border: 0; }
 .dot { width: 12px; height: 12px; border-radius: 50%; margin: 0 auto; }
 .dot.ok { background: #1f7a4d; box-shadow: 0 0 0 3px rgba(31,122,77,0.18); }
+.dot.watch { background: #e0b325; box-shadow: 0 0 0 3px rgba(224,179,37,0.28); }
 .dot.bad { width: 8px; height: 8px; background: #111; }
 .stack { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .ico {
@@ -125,7 +126,10 @@ button { cursor: pointer; }
   display: grid; place-items: center;
   font-size: 12px; letter-spacing: -0.03em;
 }
-.cluster.bad { background: #111; color: #f6f6f4; }
+.cluster.watch { border-color: #e0b325; }
+.cluster.severe { border-color: #8a4038; border-width: 2px; }
+.badge.watch { color: #7a5b10; border-color: #c6a15a; }
+.badge.q { border-style: dashed; }
 
 #legend, #panel, #rank {
   position: absolute;

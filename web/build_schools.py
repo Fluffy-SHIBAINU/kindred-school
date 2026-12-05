@@ -15,14 +15,14 @@ OUT = ROOT / "schools.json"
 
 # Hand-read from the SY2025-26 PDFs for this draft. Lead is µg/L.
 PARSED_WATER = {
-    "BPS-107": {"state": "ok", "date": "January 29, 2026", "text": "Highest lead 1.2 µg/L at fountain WF-6F. Highest copper 546 µg/L. Every listed fixture was sampled. Both are under the action levels (15 and 1,300)."},
-    "BPS-037": {"state": "issue", "date": "November 13, 2025", "text": "Highest lead 1.4 µg/L, under 15. Four bubblers were not sampled because they did not work: WF-1B, WF-2B, WF-5B, WF-7B."},
-    "BPS-052": {"state": "ok", "date": "December 18, 2025", "text": "Every listed fixture was sampled. Lead results are under the lab’s 1.0 µg/L detection limit."},
-    "BPS-087": {"state": "issue", "date": "February 12, 2026", "text": "Highest lead 2.1 µg/L at the food-prep sink, under 15. Fountains WF-5F and WF-5B were not sampled: they did not work."},
-    "BPS-124": {"state": "ok", "date": "August 12, 2025", "text": "Highest lead 0.7 µg/L. Highest copper 725 µg/L, under 1,300. A few kitchen fixtures were not sampled (no ice, or the water was hot)."},
-    "BPS-079": {"state": "issue", "date": "July 30, 2025", "text": "Highest lead 2.9 µg/L at WF-13F, under 15. Fountains WF-12F and WF-12B were not sampled: they did not work."},
-    "BPS-055": {"state": "issue", "date": "January 13, 2026", "text": "Sampled fountains are under 0.5 µg/L lead. Three fixtures were not sampled: WF-1B no flow, WF-6B no flow, WF-8B no power and no flow."},
-    "BPS-058": {"state": "issue", "date": "January 29, 2026", "text": "Highest lead 1.5 µg/L, under 15. Fountain WF-1B was not sampled: no flow, covered in paint."},
+    "BPS-107": {"state": "ok", "date": "January 29, 2026", "sampleDate": "2026-01-29", "leadPpb": 1.2, "text": "Highest lead 1.2 µg/L at fountain WF-6F. Highest copper 546 µg/L. Every listed fixture was sampled. Both are under the action levels (15 and 1,300)."},
+    "BPS-037": {"state": "issue", "date": "November 13, 2025", "sampleDate": "2025-11-13", "leadPpb": 1.4, "text": "Highest lead 1.4 µg/L, under 15. Four bubblers were not sampled because they did not work: WF-1B, WF-2B, WF-5B, WF-7B."},
+    "BPS-052": {"state": "ok", "date": "December 18, 2025", "sampleDate": "2025-12-18", "leadPpb": 1.0, "text": "Every listed fixture was sampled. Lead results are under the lab’s 1.0 µg/L detection limit."},
+    "BPS-087": {"state": "issue", "date": "February 12, 2026", "sampleDate": "2026-02-12", "leadPpb": 2.1, "text": "Highest lead 2.1 µg/L at the food-prep sink, under 15. Fountains WF-5F and WF-5B were not sampled: they did not work."},
+    "BPS-124": {"state": "ok", "date": "August 12, 2025", "sampleDate": "2025-08-12", "leadPpb": 0.7, "text": "Highest lead 0.7 µg/L. Highest copper 725 µg/L, under 1,300. A few kitchen fixtures were not sampled (no ice, or the water was hot)."},
+    "BPS-079": {"state": "issue", "date": "July 30, 2025", "sampleDate": "2025-07-30", "leadPpb": 2.9, "text": "Highest lead 2.9 µg/L at WF-13F, under 15. Fountains WF-12F and WF-12B were not sampled: they did not work."},
+    "BPS-055": {"state": "issue", "date": "January 13, 2026", "sampleDate": "2026-01-13", "leadPpb": 0.5, "text": "Sampled fountains are under 0.5 µg/L lead. Three fixtures were not sampled: WF-1B no flow, WF-6B no flow, WF-8B no power and no flow."},
+    "BPS-058": {"state": "issue", "date": "January 29, 2026", "sampleDate": "2026-01-29", "leadPpb": 1.5, "text": "Highest lead 1.5 µg/L, under 15. Fountain WF-1B was not sampled: no flow, covered in paint."},
 }
 
 

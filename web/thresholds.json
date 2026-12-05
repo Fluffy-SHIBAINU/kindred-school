@@ -1,0 +1,25 @@
+{
+  "referenceDate": "2026-12-05",
+  "stateAsthmaAverage": 10.5,
+  "heat": {
+    "watchF": 78,
+    "severeRoomF": 85,
+    "severeRoomCount": 2,
+    "severeAnyF": 90
+  },
+  "air": {
+    "co2Watch": 1000,
+    "co2Severe": 2000,
+    "co2Fault": 5000,
+    "pm25Watch": 12.1,
+    "pm25Severe": 55.5,
+    "pm25Fault": 500
+  },
+  "asthma": {
+    "severePercentile": 90
+  },
+  "water": {
+    "leadActionPpb": 15,
+    "staleDays": 365
+  }
+}

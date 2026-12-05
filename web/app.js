@@ -27,6 +27,7 @@
   };
 
   let DATA = null;
+  let T = null;
   let map, cluster;
 
   function esc(v) {
@@ -43,10 +44,58 @@
     return state.region === "boston" ? DATA.boston : DATA.boston.concat(DATA.massachusetts);
   }
   function byId(id) { return schools().find((s) => s.id === id); }
-  function issuesOf(s) { return s.issues || []; }
+  function tierOf(s) {
+    const rooms = (s.heat && s.heat.hotRooms) || [];
+    const temps = rooms.map((r) => r[1]);
+    const hot = temps.filter((t) => t >= T.heat.watchF).length;
+    const heatSevere = temps.filter((t) => t >= T.heat.severeRoomF).length >= T.heat.severeRoomCount || temps.some((t) => t >= T.heat.severeAnyF);
+    const heatWatch = !heatSevere && hot >= 1;
+    const air = s.air || {};
+    const co2 = air.co2High || 0;
+    const pm = air.pmHigh || 0;
+    const pmFault = pm >= T.air.pm25Fault;
+    const co2Fault = !!(air.fault);
+    const airSevere = (co2 >= T.air.co2Severe && co2 < T.air.co2Fault) || (pm >= T.air.pm25Severe && !pmFault);
+    const airWatch = !airSevere && ((co2 >= T.air.co2Watch && co2 < T.air.co2Severe) || (pm >= T.air.pm25Watch && pm < T.air.pm25Severe));
+    const pct = (s.asthma && s.asthma.pctile) || 0;
+    const prev = (s.asthma && s.asthma.prev) || 0;
+    const asthmaSevere = pct >= T.asthma.severePercentile && (hot >= 1 || heatSevere || airWatch || airSevere);
+    const asthmaWatch = !asthmaSevere && !!s.asthma && prev > T.stateAsthmaAverage;
+    let waterSevere = false;
+    let waterWatch = false;
+    if (s.water) {
+      const lead = s.water.leadPpb;
+      if (typeof lead === "number" && lead >= T.water.leadActionPpb) waterSevere = true;
+      else if (s.water.state === "issue" || s.water.state === "gap") waterWatch = true;
+      else if (s.water.sampleDate) {
+        const age = (Date.parse(T.referenceDate) - Date.parse(s.water.sampleDate)) / 86400000;
+        if (age > T.water.staleDays) waterWatch = true;
+      }
+    }
+    const data = !!((s.dataNotes && s.dataNotes.length) || co2Fault || pmFault);
+    const severeKinds = [];
+    if (heatSevere) severeKinds.push("heat");
+    if (airSevere) severeKinds.push("air");
+    if (asthmaSevere) severeKinds.push("asthma");
+    if (waterSevere) severeKinds.push("water");
+    let tier = "green";
+    if (severeKinds.length) tier = "severe";
+    else if (heatWatch || airWatch || asthmaWatch || waterWatch || data) tier = "yellow";
+    return { tier, severeKinds, heatSevere, heatWatch, airSevere, airWatch, asthmaSevere, asthmaWatch, waterSevere, waterWatch, data, pmFault };
+  }
+  function flagsOf(s) {
+    const t = tierOf(s);
+    const f = [];
+    if (t.heatSevere || t.heatWatch) f.push("heat");
+    if (t.airSevere || t.airWatch) f.push("air");
+    if (t.asthmaSevere || t.asthmaWatch) f.push("asthma");
+    if (t.waterSevere || t.waterWatch) f.push("water");
+    if (t.data) f.push("data");
+    return f;
+  }
   function visible(s) {
     if (!state.filters.size) return true;
-    return issuesOf(s).some((i) => state.filters.has(i));
+    return flagsOf(s).some((i) => state.filters.has(i));
   }
   function voiceCount(id) { return state.voices[id] || 0; }
   function listStatus(id) {
@@ -64,11 +113,13 @@
     const rooms = (s.heat && s.heat.hotRooms) || [];
     const classroom = rooms.find((r) => !/nurse/i.test(r[0])) || rooms[0];
     if (classroom) bits.push(roomLabel(classroom[0]) + " hit " + Math.round(classroom[1]) + "°F today.");
-    else if (s.heat && (s.heat.council || s.heat.limited)) bits.push("This building does not have full cooling.");
-    if (s.air && s.air.co2Over) bits.push(roomLabel(s.air.co2Room) + " reached " + Math.round(s.air.co2High) + " ppm CO2. The air is stuffy.");
+    if (s.air && s.air.co2High >= T.air.co2Watch && s.air.co2High < T.air.co2Fault) bits.push(roomLabel(s.air.co2Room) + " reached " + Math.round(s.air.co2High) + " ppm CO2.");
     if (s.air && s.air.fault) bits.push("A CO2 sensor in " + roomLabel(s.air.fault.room) + " reported a number that cannot be real.");
-    if (issuesOf(s).includes("water")) bits.push("A fountain failed its test, or this school has no water table on file.");
-    if (s.asthma && s.asthma.pctile >= 75) bits.push(s.asthma.prev + "% of students in the nurse file have asthma, higher than most Massachusetts schools.");
+    const tier = tierOf(s);
+    if (tier.waterSevere) bits.push("A fountain here is at or above the 15 µg/L lead action level.");
+    else if (tier.waterWatch) bits.push("A fountain needs a look, or the water test is old or missing.");
+    if (tier.asthmaSevere) bits.push(s.asthma.prev + "% of students in the nurse file have asthma, and the building also has an air or heat problem.");
+    else if (s.asthma && s.asthma.prev > T.stateAsthmaAverage) bits.push(s.asthma.prev + "% of students in the nurse file have asthma, above the state average of " + T.stateAsthmaAverage + "%.");
     if (state.asthma) bits.push("Pack the inhaler and give the school nurse a heads-up.");
     else if (classroom) bits.push("Give the school nurse a heads-up.");
     return bits.join(" ") || "Nothing here is over the line right now.";
@@ -154,56 +205,50 @@
   function drawMarkers() {
     cluster.clearLayers();
     const list = schools().filter(visible);
+    const counts = { green: 0, yellow: 0, severe: 0 };
     list.forEach((s) => {
       if (typeof s.lat !== "number") return;
+      const t = tierOf(s);
+      counts[t.tier] += 1;
       let marker;
-      const issues = issuesOf(s);
-      if (state.mode === "school" || !issues.length) {
-        const score = s.score || 0;
-        const color = state.mode === "school"
-          ? (score >= 70 ? "#8a4038" : score >= 40 ? "#8a5a32" : "#1f7a4d")
-          : "#1f7a4d";
-        const radius = state.mode === "school" ? 5 + Math.min(score, 100) / 14 : 6;
-        marker = L.circleMarker([s.lat, s.lon], {
-          radius: radius,
-          color: color,
-          weight: 1,
-          fillColor: color,
-          fillOpacity: 0.9
-        });
-      } else {
-        const html = '<div class="stack">' + issues.map((k) => '<span class="ico ico-' + k + '">' + ICONS[k] + "</span>").join("") + '</div><div class="dot bad"></div>';
-        const h = 16 + issues.length * 32;
+      if (state.mode === "parent" && t.tier === "severe") {
+        const html = '<div class="stack">' + t.severeKinds.map((k) => '<span class="ico ico-' + k + '">' + ICONS[k] + "</span>").join("") + '</div><div class="dot bad"></div>';
+        const h = 16 + t.severeKinds.length * 32;
         marker = L.marker([s.lat, s.lon], {
           icon: L.divIcon({ className: "pin", html: html, iconSize: [36, h], iconAnchor: [18, h] }),
-          zIndexOffset: 400
+          zIndexOffset: 500
+        });
+      } else {
+        const color = t.tier === "severe" ? "#8a4038" : t.tier === "yellow" ? "#e0b325" : "#1f7a4d";
+        const radius = t.tier === "severe" ? 8 : t.tier === "yellow" ? 6 : 5;
+        marker = L.circleMarker([s.lat, s.lon], {
+          radius: radius, color: color, weight: 1, fillColor: color, fillOpacity: 0.92
         });
       }
       marker.on("click", () => open(s.id));
-      marker.options.bad = issuesOf(s).length > 0;
+      marker.options.tier = t.tier;
       cluster.addLayer(marker);
     });
-    const clear = list.filter((s) => !issuesOf(s).length).length;
-    document.getElementById("count").textContent = list.length + " schools · " + clear + " clear";
+    document.getElementById("count").textContent = list.length + " schools · " + counts.green + " green · " + counts.yellow + " watch · " + counts.severe + " severe";
   }
 
   function legend() {
     document.getElementById("legend").innerHTML =
-      '<h2>How to read a dot</h2><ul>' +
-      '<li><span class="dot ok" style="display:inline-block;vertical-align:middle"></span> Clear. Nothing is over the line.</li>' +
-      "<li>Air swirls when CO2 is at least 1,000 ppm or PM2.5 is at least 17.5.</li>" +
-      "<li>Heat waves when a room is at least 78°F, or the building has no full cooling.</li>" +
-      "<li>Lungs pulse when student asthma is at or above the 75th percentile. State average is 10.5%.</li>" +
-      "<li>A drop means a fountain failed the test, or there is no water table on file.</li>" +
-      "<li>A blinking ? is a bad sensor, a dead sensor, or two files that disagree.</li>" +
-      "</ul>";
+      '<h2>Three tiers</h2><ul>' +
+      '<li><span class="dot ok" style="display:inline-block;vertical-align:middle"></span> Green. Nothing in watch or severe.</li>' +
+      '<li><span class="dot watch" style="display:inline-block;vertical-align:middle"></span> Yellow, still. A room at or above ' + T.heat.watchF + '°F, CO2 ' + T.air.co2Watch + '–' + (T.air.co2Severe - 1) + ' ppm, PM2.5 ' + T.air.pm25Watch + '–' + T.air.pm25Severe + ', asthma above the ' + T.stateAsthmaAverage + '% state average, a fountain that failed or a test older than ' + T.water.staleDays + ' days, or a data question.</li>' +
+      '<li>Moving icon, the serious cases only. ' + T.heat.severeRoomCount + ' rooms at or above ' + T.heat.severeRoomF + '°F, or any room at or above ' + T.heat.severeAnyF + '°F. CO2 at or above ' + T.air.co2Severe + ' ppm. PM2.5 at or above ' + T.air.pm25Severe + ' (EPA unhealthy). Lead at or above ' + T.water.leadActionPpb + ' µg/L. Asthma at or above the ' + T.asthma.severePercentile + 'th percentile and an air or heat problem together.</li>' +
+      '<li>A ? stays in the school panel. A bad sensor never gets a moving icon.</li>' +
+      '</ul>';
   }
 
   function indicatorBlocks(s) {
     const blocks = [];
+    const tone = tierOf(s);
     if (s.air) {
-      const bad = issuesOf(s).includes("air");
-      blocks.push('<div class="block"><h3>Air ' + badge(bad ? "warn" : "", bad ? "Over the line" : "Typical") + " " + badge("", "Real") + "</h3>" +
+      const bad = tone.airSevere;
+      const watch = tone.airWatch;
+      blocks.push('<div class="block"><h3>Air ' + (bad ? badge("warn", "Severe") : watch ? badge("watch", "Watch") : badge("", "Clear")) + " " + badge("", "Real") + "</h3>" +
         '<p class="num">' + esc(s.air.co2Med) + " ppm</p>" +
         "<p>Median carbon dioxide. Highest classroom " + esc(s.air.co2High) + " ppm in " + esc(roomLabel(s.air.co2Room)) + ". " +
         esc(s.air.co2N) + " fresh sensors, " + esc(s.air.co2Stale) + " left out as offline. PM2.5 median " + esc(s.air.pmMed) + ".</p>" +
@@ -214,19 +259,19 @@
       blocks.push('<div class="block"><h3>Air ' + badge("sim", "District data needed") + "</h3><p>This district has not shared classroom sensors. Boston’s public sensors do not cover it.</p></div>");
     }
     if (s.heat) {
-      const bad = issuesOf(s).includes("heat");
-      const why = s.heat.hot
-        ? s.heat.hot + " rooms were at or above 78°F, up to " + s.heat.tempHigh + "°F in " + roomLabel(s.heat.tempRoom) + "."
-        : (s.heat.council ? "On the City Council list of schools without enough cooling." : "Windows or a small unit are the cooling. TerraBase HVAC: " + (s.heat.hvac || "not listed") + ".");
-      blocks.push('<div class="block"><h3>Heat ' + badge(bad ? "warn" : "", bad ? "Needs a look" : "Ok today") + " " + badge("", "Real") + "</h3>" +
+      const bad = tone.heatSevere;
+      const watch = tone.heatWatch;
+      const why = (bad || watch)
+        ? s.heat.hot + " rooms were at or above " + T.heat.watchF + "°F, up to " + s.heat.tempHigh + "°F in " + roomLabel(s.heat.tempRoom) + "."
+        : "No room was at or above " + T.heat.watchF + "°F this morning." + (s.heat.hvac ? " HVAC: " + s.heat.hvac + "." : "");
+      blocks.push('<div class="block"><h3>Heat ' + (bad ? badge("warn", "Severe") : watch ? badge("watch", "Watch") : badge("", "Clear")) + " " + badge("", "Real") + "</h3>" +
         "<p>" + esc(why) + "</p>" +
         (s.heat.hotRooms && s.heat.hotRooms.length ? "<p>" + s.heat.hotRooms.map((r) => esc(roomLabel(r[0])) + " " + r[1] + "°F").join(" · ") + "</p>" : "") +
         '<p class="note">78°F is TerraBase’s line for High. Council list: 2025 docket 0149.</p>' +
         fb(s.id + ":heat") + "</div>");
     }
     if (s.asthma) {
-      const bad = s.asthma.pctile >= 75;
-      blocks.push('<div class="block"><h3>Asthma ' + badge(bad ? "warn" : "", bad ? "Above most schools" : "Near the state") + " " + badge("", "Real") + "</h3>" +
+      blocks.push('<div class="block"><h3>Asthma ' + (tone.asthmaSevere ? badge("warn", "Severe") : tone.asthmaWatch ? badge("watch", "Watch") : badge("", "Clear")) + " " + badge("", "Real") + "</h3>" +
         '<p class="num">' + esc(s.asthma.prev) + "%</p>" +
         "<p>" + esc(s.asthma.pctile) + "th percentile in Massachusetts. State average 10.5%. Nurse-file enrollment about " + esc(s.asthma.enr) + ".</p>" +
         '<p class="note">MA DPH school-nurse file, in the MassDEP workbook updated Dec 5, 2025.</p>' +
@@ -235,15 +280,17 @@
       blocks.push('<div class="block"><h3>Asthma</h3><p>No row in the K–8 nurse file for this school. No percent is invented.</p></div>');
     }
     if (s.water) {
-      const bad = s.water.state === "issue" || s.water.state === "gap";
-      blocks.push('<div class="block"><h3>Water ' + badge(bad ? "warn" : "", bad ? "Check it" : "On file") + " " + badge("", "Real") + "</h3>" +
+      blocks.push('<div class="block"><h3>Water ' + (tone.waterSevere ? badge("warn", "Severe") : tone.waterWatch ? badge("watch", "Watch") : badge("", "Clear")) + " " + badge("", "Real") + "</h3>" +
         "<p>" + esc(s.water.text) + "</p>" +
         (s.water.date ? '<p class="note">Sampled ' + esc(s.water.date) + ". Action level 15 µg/L lead.</p>" : "") +
         fb(s.id + ":water") + "</div>");
     }
-    if (s.dataNotes && s.dataNotes.length) {
-      blocks.push('<div class="block"><h3>Data check ' + badge("warn", "Needs a person") + "</h3>" +
-        s.dataNotes.map((n) => "<p>" + esc(n) + "</p>").join("") + fb(s.id + ":data") + "</div>");
+    if (tone.data) {
+      const notes = (s.dataNotes || []).slice();
+      if (tone.pmFault) notes.push("One PM2.5 reading is too high to be a real room. It is not used as an air emergency.");
+      blocks.push('<div class="block"><h3>Data check <span class="badge q">?</span></h3>' +
+        (notes.length ? notes.map((n) => "<p>" + esc(n) + "</p>").join("") : "<p>A sensor reading looks wrong. It is not drawn as an emergency on the map.</p>") +
+        fb(s.id + ":data") + "</div>");
     }
     if (s.buildbps) {
       blocks.push('<div class="block"><h3>2015 visit ' + badge("", "Real") + "</h3><p>Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ". That visit is ten years old.</p></div>");
@@ -306,10 +353,12 @@
     const s = state.selected && byId(state.selected);
     if (!s) { el.hidden = true; return; }
     el.hidden = false;
-    const sentence = issuesOf(s).length ? alertCopy(s) : "This school is clear on the lines we can see.";
+    const toneNow = tierOf(s);
+    const sentence = toneNow.tier === "green" ? "Clear on the lines we can see." : alertCopy(s);
     el.innerHTML =
       '<button type="button" class="close" id="panel-close">Close</button>' +
-      '<p class="micro">' + esc(s.id || s.code || "") + " · " + esc(s.neighborhood || s.district || "") + "</p>" +
+      '<p class="micro">' + esc(s.id || s.code || "") + " · " + esc(s.neighborhood || s.district || "") +
+      (toneNow.data ? ' <span class="badge q" title="Data question, not an emergency">?</span>' : "") + "</p>" +
       "<h2>" + esc(s.name) + "</h2>" +
       '<p class="where">' + esc(s.address || s.district || "") + "</p>" +
       '<p class="lead">' + esc(sentence) + "</p>" +
@@ -325,7 +374,7 @@
     const rows = DATA.boston.slice().sort((a, b) => b.score - a.score).slice(0, 12);
     el.innerHTML = '<p class="micro">Committee</p><h2 style="font-size:22px">Priority</h2>' +
       rows.map((s) => '<button type="button" class="rank-btn" data-open="' + esc(s.id) + '">' + esc(s.name) +
-        "<small>Score " + s.score + " · " + (issuesOf(s).join(", ") || "clear") + "</small></button>").join("") +
+        "<small>" + tierOf(s).tier + " · score " + s.score + "</small></button>").join("") +
       '<div class="block"><h3>Sign-off</h3>' +
       (state.signed
         ? "<p>Signed by " + esc(state.signed.name) + ", " + esc(state.signed.role) + ".</p>"
@@ -368,22 +417,24 @@
       maxZoom: 19
     }).addTo(map);
     cluster = L.markerClusterGroup({
-      disableClusteringAtZoom: 14,
+      disableClusteringAtZoom: 13,
       maxClusterRadius: 42,
       spiderfyOnMaxZoom: true,
       showCoverageOnHover: false,
       iconCreateFunction: function (c) {
         const kids = c.getAllChildMarkers();
-        const bad = kids.some((m) => m.options.bad);
+        const severe = kids.some((m) => m.options.tier === "severe");
+        const yellow = kids.some((m) => m.options.tier === "yellow");
+        const kind = severe ? "severe" : yellow ? "watch" : "";
         return L.divIcon({
           className: "",
-          html: '<div class="cluster ' + (bad ? "bad" : "") + '">' + c.getChildCount() + "</div>",
+          html: '<div class="cluster ' + kind + '">' + c.getChildCount() + "</div>",
           iconSize: [36, 36]
         });
       }
     });
     map.addLayer(cluster);
-    map.setView([42.315, -71.07], 12);
+    map.setView([42.315, -71.07], 13);
     legend();
     redraw();
   }
@@ -499,10 +550,11 @@
     box.innerHTML = hits.map((s) => '<button type="button" data-open="' + esc(s.id) + '">' + esc(s.name) + "<br><small>" + esc(s.district || s.neighborhood || "") + "</small></button>").join("") || '<p class="note">No school with that name.</p>';
   });
 
-  fetch("schools.json").then((r) => r.json()).then((data) => {
-    DATA = data;
+  Promise.all([fetch("schools.json").then((r) => r.json()), fetch("thresholds.json").then((r) => r.json())]).then((pair) => {
+    DATA = pair[0];
+    T = pair[1];
     bootMap();
-    window.HSAPP = { open: open, state: state };
+    window.HSAPP = { open: open, state: state, tierOf: tierOf, schools: schools };
   }).catch(() => {
     document.getElementById("count").textContent = "The school file did not load.";
   });
