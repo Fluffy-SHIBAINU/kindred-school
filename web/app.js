@@ -483,7 +483,11 @@
   }
   function evidenceBlock(s) {
     if (!s) return "";
-    return '<details class="evidence"><summary>See the evidence</summary>' + indicatorBlocks(s) + "</details>";
+    const buildings = s.buildings || [];
+    const buildingNote = buildings.length > 1
+      ? "<p>This school has " + buildings.length + " buildings.</p><p>" + buildings.map((b) => esc(b.label) + (b.address ? " · " + esc(b.address) : "")).join("<br>") + "</p>"
+      : "";
+    return '<details class="evidence"><summary>See the evidence</summary>' + buildingNote + indicatorBlocks(s) + "</details>";
   }
   function photoHtml(issue) {
     if (!issue || !issue.photo || String(issue.photo).indexOf("data:image/") !== 0) return "";

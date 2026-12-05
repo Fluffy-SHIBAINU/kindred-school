@@ -39,6 +39,8 @@ Open http://127.0.0.1:8000
 
 The tier lines live in `web/thresholds.json`.
 
+Leased and duplicate campuses are one school each (Snowden, Curley, Eliot, Henderson, Kilmer, Roosevelt, Kennedy, and Bromfield). The marker sits on the first building. Enrollment is added together, and the worse reading is kept. Old school codes still resolve. Schools that share a building but are different programs stay separate, nudged a few meters apart.
+
 ## How a draft gets out
 
 ```mermaid

@@ -148,13 +148,34 @@ def load_json(path, fallback):
 
 CATALOG = {"boston": [], "massachusetts": [], "source": "cache", "asOf": None}
 THRESH = {}
+RAW_BOSTON = []
+RAW_MA = []
+ALIASES = {}
+
+MERGE_GROUPS = [
+    (["BPS-022A", "BPS-022B", "BPS-022C"], "Snowden International School at Copley"),
+    (["BPS-083", "BPS-090"], "Curley K-8"),
+    (["BPS-028", "BPS-103", "BPS-024"], "Eliot, John K-8"),
+    (["BPS-032", "BPS-035"], "Henderson, Dr. William W. Inclusion"),
+    (["BPS-072", "BPS-018"], "Kilmer, Joyce K-8"),
+    (["BPS-065", "BPS-130"], "Roosevelt, Franklin D. K-8"),
+    (["BPS-002", "BPS-010"], "Kennedy, Edward M. Academy for Health Careers"),
+    (["MA-01250505", "MA-01250305"], "Bromfield"),
+]
+STAR_IDS = {
+    "BPS-045A", "BPS-045B", "BPS-110A", "BPS-110B", "BPS-008A", "BPS-008B",
+    "BPS-047A", "BPS-047B", "BPS-081A", "BPS-081B", "BPS-040A", "BPS-040B",
+    "BPS-011A", "BPS-011B",
+}
 
 
 def load_catalog():
-    global CATALOG, THRESH
+    global RAW_BOSTON, RAW_MA, THRESH
     base = load_json(SCHOOLS_PATH, {"boston": [], "massachusetts": []})
-    CATALOG = {**base, "source": "cache", "asOf": None}
+    RAW_BOSTON = base.get("boston") or []
+    RAW_MA = base.get("massachusetts") or []
     THRESH = load_json(THRESH_PATH, {})
+    publish_catalog("cache", None)
 
 
 def save_live():
@@ -165,7 +186,12 @@ def save_live():
     }))
 
 
+def resolve_school_id(sid):
+    return ALIASES.get(sid, sid)
+
+
 def school_by_id(sid):
+    sid = resolve_school_id(sid)
     for s in CATALOG["boston"] + CATALOG["massachusetts"]:
         if s.get("id") == sid:
             return s
@@ -294,7 +320,7 @@ def apply_live(co2_rows, temp_rows):
             continue
         by.setdefault(bid, {"co2": [], "temp": []})
         by[bid]["temp"].append(row)
-    index = {s["id"]: s for s in CATALOG["boston"]}
+    index = {s["id"]: s for s in RAW_BOSTON}
     updated = 0
     for bid, pack in by.items():
         school = index.get(bid)
@@ -344,8 +370,7 @@ def apply_live(co2_rows, temp_rows):
         school["heat"] = heat
         school["dataNotes"] = notes
         updated += 1
-    CATALOG["source"] = "terrabase-live"
-    CATALOG["asOf"] = now()
+    publish_catalog("terrabase-live", now())
     save_live()
     return updated
 
@@ -472,10 +497,177 @@ def bot_configured():
 
 
 def find_school(sid):
+    sid = resolve_school_id(sid)
     for s in CATALOG["boston"] + CATALOG["massachusetts"]:
         if s.get("id") == sid:
             return s
     return None
+
+
+def building_label(school, canonical):
+    name = school.get("name") or school.get("id") or ""
+    for piece in ("Leased 1", "Leased 2", "Lower School", "Upper School", "In Construction", "9-10", "11-12"):
+        if piece in name:
+            return piece
+    if name == canonical:
+        return "Main building"
+    return name
+
+
+def worse_water(current, incoming):
+    rank = {"issue": 3, "gap": 2, "unopened": 1}
+    if not current:
+        return incoming
+    if not incoming:
+        return current
+    out = dict(current)
+    lead_a = current.get("leadPpb")
+    lead_b = incoming.get("leadPpb")
+    if isinstance(lead_b, (int, float)) and (not isinstance(lead_a, (int, float)) or lead_b > lead_a):
+        out["leadPpb"] = lead_b
+        if incoming.get("text"):
+            out["text"] = incoming.get("text")
+    if rank.get(incoming.get("state"), 0) > rank.get(out.get("state"), 0):
+        out["state"] = incoming.get("state")
+    return out
+
+
+def merge_group(schools, canonical):
+    import copy
+    primary = schools[0]
+    merged = copy.deepcopy(primary)
+    merged["name"] = canonical
+    merged["id"] = primary["id"]
+    enroll = [s.get("enrollment") for s in schools if isinstance(s.get("enrollment"), (int, float))]
+    if enroll:
+        merged["enrollment"] = sum(enroll)
+    scores = [s.get("score") for s in schools if isinstance(s.get("score"), (int, float))]
+    if scores:
+        merged["score"] = max(scores)
+    issues = []
+    notes = []
+    rooms = []
+    highs = []
+    meds = []
+    co2_high = []
+    co2_med = []
+    asthma = []
+    water = None
+    buildings = []
+    for school in schools:
+        label = building_label(school, canonical)
+        buildings.append({"id": school.get("id"), "label": label, "address": school.get("address") or ""})
+        for issue in school.get("issues") or []:
+            if issue not in issues:
+                issues.append(issue)
+        for note in school.get("dataNotes") or []:
+            if note not in notes:
+                notes.append(f"{label}: {note}")
+        heat = school.get("heat") or {}
+        for room in heat.get("hotRooms") or []:
+            if isinstance(room, list) and room:
+                rooms.append([f"{label}: {room[0]}"] + list(room[1:]))
+        if isinstance(heat.get("tempHigh"), (int, float)):
+            highs.append(heat["tempHigh"])
+        if isinstance(heat.get("tempMed"), (int, float)):
+            meds.append(heat["tempMed"])
+        air = school.get("air") or {}
+        if isinstance(air.get("co2High"), (int, float)):
+            co2_high.append(air["co2High"])
+        if isinstance(air.get("co2Med"), (int, float)):
+            co2_med.append(air["co2Med"])
+        if air.get("fault") and not (merged.get("air") or {}).get("fault"):
+            merged.setdefault("air", {})["fault"] = air["fault"]
+        ast = school.get("asthma") or {}
+        if isinstance(ast.get("prev"), (int, float)):
+            asthma.append(ast["prev"])
+        water = worse_water(water, school.get("water"))
+    merged["issues"] = issues
+    merged["dataNotes"] = notes
+    merged["buildings"] = buildings
+    heat = dict(merged.get("heat") or {})
+    if rooms:
+        heat["hotRooms"] = rooms
+    if highs:
+        heat["tempHigh"] = max(highs)
+    if meds:
+        heat["tempMed"] = max(meds)
+    if heat:
+        merged["heat"] = heat
+    air = dict(merged.get("air") or {})
+    if co2_high:
+        air["co2High"] = max(co2_high)
+    if co2_med:
+        air["co2Med"] = max(co2_med)
+    if air:
+        merged["air"] = air
+    if asthma:
+        ast = dict(merged.get("asthma") or {})
+        ast["prev"] = max(asthma)
+        merged["asthma"] = ast
+    if water:
+        merged["water"] = water
+    return merged
+
+
+def nudge_shared_buildings(rows):
+    buckets = {}
+    for school in rows:
+        if school.get("id") not in STAR_IDS or not isinstance(school.get("lat"), (int, float)):
+            continue
+        key = (round(school["lat"], 4), round(school.get("lon") or 0, 4))
+        buckets.setdefault(key, []).append(school)
+    for group in buckets.values():
+        if len(group) < 2:
+            continue
+        for index, school in enumerate(group):
+            school["lon"] = (school.get("lon") or 0) + (index - (len(group) - 1) / 2) * 0.00015
+            school["lat"] = school["lat"] + (index % 2) * 0.00008
+
+
+def merge_places(boston, massachusetts):
+    import copy
+    groups = {ids[0]: (ids, name) for ids, name in MERGE_GROUPS}
+    member = {}
+    for ids, name in MERGE_GROUPS:
+        for sid in ids:
+            member[sid] = ids[0]
+    aliases = {}
+    def fold(rows):
+        by_id = {s.get("id"): s for s in rows}
+        used = set()
+        out = []
+        for school in rows:
+            sid = school.get("id")
+            primary = member.get(sid)
+            if not primary:
+                out.append(copy.deepcopy(school))
+                continue
+            if primary in used:
+                aliases[sid] = primary
+                continue
+            ids, name = groups[primary]
+            parts = [by_id[i] for i in ids if i in by_id]
+            if not parts:
+                continue
+            merged = merge_group(parts, name)
+            out.append(merged)
+            used.add(primary)
+            for part in parts:
+                if part.get("id") != merged["id"]:
+                    aliases[part["id"]] = merged["id"]
+        return out
+    boston_out = fold(boston)
+    ma_out = fold(massachusetts)
+    nudge_shared_buildings(boston_out)
+    return boston_out, ma_out, aliases
+
+
+def publish_catalog(source, as_of):
+    global CATALOG, ALIASES
+    boston, ma, aliases = merge_places(RAW_BOSTON, RAW_MA)
+    ALIASES = aliases
+    CATALOG = {"boston": boston, "massachusetts": ma, "source": source, "asOf": as_of}
 
 
 def num_token(value):
