@@ -1,5 +1,48 @@
 {
   "school_code": "BPS-107",
-  "researched_by": "",
-  "builders": []
+  "researched_by": "Grok Bot · KS Escalation Repair (Kindred router)",
+  "builders": [
+    {
+      "name": "P.J. Kennedy & Sons, Inc. (Patrick J. Kennedy & Sons, Inc.)",
+      "trade": "HVAC and mechanical contracting (heating, ventilation, plumbing)",
+      "why": "Boston-based DCAMM-certified Prime and Sub-Bidder HVAC contractor ($36,868,000 single-project limit) with documented HVAC work at Josiah Quincy Upper School in Boston and HVAC maintenance/repair for Newton Public Schools.",
+      "website": "https://www.pjkennedy.com/",
+      "phone": "(617) 446-8000",
+      "email": "info@pjkennedy.com",
+      "source_url": "https://www.pjkennedy.com/education-markets",
+      "letter": {
+        "to": "info@pjkennedy.com",
+        "subject": "Request for site visit and quote — heat and ventilation at Hernandez K-8, Boston",
+        "body": "Hernandez K-8 School Admin\n61 School Street, Roxbury/Jamaica Plain, Boston, MA\n\nDear P.J. Kennedy & Sons,\n\nWe request a site visit and written quote to address heat and ventilation problems at Hernandez K-8, 61 School Street, Roxbury/Jamaica Plain, Boston. School sensor and inspection data show 14 rooms at or above 78°F, with temperatures up to 88°F in Room B06. A 2015 inspection recorded “Ventilation Not Present.”\n\nPlease contact us to schedule a site visit and provide a quote for corrective HVAC/ventilation work.\n\nSincerely,\nHernandez K-8 School Admin"
+      }
+    },
+    {
+      "name": "Commercial Air Control (Air Control Systems, Inc.)",
+      "trade": "HVAC and mechanical modernization (ventilation, retrofits, system replacement)",
+      "why": "Braintree DCAMM-certified Prime and Sub-Bidder HVAC contractor (SDO MBE; $5M single / $10M aggregate) documenting a $4M occupied K-12 mechanical modernization with AHUs, energy-recovery units and classroom air terminals, plus a DCAMM HVAC modernization at Cape Cod Community College.",
+      "website": "https://commercialaircontrol.com/",
+      "phone": "(781) 337-1650",
+      "email": "info@commercialaircontrol.com",
+      "source_url": "https://commercialaircontrol.com/projects/benjamin-franklin-school",
+      "letter": {
+        "to": "info@commercialaircontrol.com",
+        "subject": "Request for site visit and quote — heat and ventilation at Hernandez K-8, Boston",
+        "body": "Hernandez K-8 School Admin\n61 School Street, Roxbury/Jamaica Plain, Boston, MA\n\nDear Commercial Air Control,\n\nWe request a site visit and written quote for heat and ventilation work at Hernandez K-8, 61 School Street, Roxbury/Jamaica Plain, Boston. School sensor and inspection data show 14 rooms at or above 78°F, with temperatures up to 88°F in Room B06. A 2015 inspection recorded “Ventilation Not Present.”\n\nPlease contact us to schedule a site visit and provide a quote.\n\nSincerely,\nHernandez K-8 School Admin"
+      }
+    },
+    {
+      "name": "Renaud HVAC & Controls, Inc.",
+      "trade": "HVAC, sheet metal, and ventilation (installation, repair, and controls)",
+      "why": "DCAMM-certified Prime and Sub-Bidder HVAC contractor (ID 1155; avg Prime rating 96; $2,016,000 single-project limit) with 5+ years of HVAC maintenance, repairs and installs for Natick Public Schools plus municipal and MassDOT work.",
+      "website": "https://renaudhvac.com/",
+      "phone": "(508) 865-2060",
+      "email": "tnicalek@renaudhvac.com",
+      "source_url": "https://renaudhvac.com/qualifications/",
+      "letter": {
+        "to": "tnicalek@renaudhvac.com",
+        "subject": "Request for site visit and quote — heat and ventilation at Hernandez K-8, Boston",
+        "body": "Hernandez K-8 School Admin\n61 School Street, Roxbury/Jamaica Plain, Boston, MA\n\nDear Renaud HVAC & Controls,\n\nWe request a site visit and written quote to address heat and ventilation issues at Hernandez K-8, 61 School Street, Roxbury/Jamaica Plain, Boston. School sensor and inspection data show 14 rooms at or above 78°F, with temperatures up to 88°F in Room B06. A 2015 inspection recorded “Ventilation Not Present.”\n\nPlease contact us to schedule a site visit and provide a quote for corrective HVAC/ventilation work.\n\nSincerely,\nHernandez K-8 School Admin"
+      }
+    }
+  ]
 }

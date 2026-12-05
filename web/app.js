@@ -595,7 +595,8 @@
         (builder.source_url ? '<p><a href="' + esc(builder.source_url) + '" target="_blank" rel="noopener">Source</a></p>' : "") +
         letterHtml + sent + actions + "</article>";
     }).join("");
-    return '<p class="note">Researched by Grok Bot · Kindred router</p>' + cards;
+    const credit = req.researched_by ? "Researched by " + req.researched_by : "Researched by Grok Bot · Kindred router";
+    return '<p class="note">' + esc(credit) + "</p>" + cards;
   }
   function routerBlock(s) {
     if (!s) return "";

@@ -1447,18 +1447,29 @@ def seed_repair_request():
     if not seed:
         return
     code = seed["school_code"] or "BPS-107"
+    packed = json.dumps(seed["builders"])
     with db() as conn:
-        existing = conn.execute(
-            "SELECT id FROM repair_requests WHERE school_code=? AND status!='sent' LIMIT 1",
+        rows = conn.execute(
+            "SELECT * FROM repair_requests WHERE school_code=? AND status!='sent' ORDER BY id DESC",
             (code,),
-        ).fetchone()
-    if existing:
-        return
+        ).fetchall()
+        for row in rows:
+            try:
+                current = json.loads(row["builders"] or "[]")
+            except json.JSONDecodeError:
+                current = []
+            if current:
+                return
+            conn.execute(
+                "UPDATE repair_requests SET status='builders_ready', builders=?, researched_by=? WHERE id=?",
+                (packed, seed["researched_by"], row["id"]),
+            )
+            audit("monitor", "seed-builders", f"Loaded {len(seed['builders'])} builders onto request #{row['id']}.")
+            return
     school = find_school(code)
     issue = "A room was too hot, and asthma is high" if not school else issue_title(tier_of(school))
-    body = insert_repair(code, issue, evidence(school) if school else "", seed["builders"], seed["researched_by"], "builders_ready")
+    insert_repair(code, issue, evidence(school) if school else "", seed["builders"], seed["researched_by"], "builders_ready")
     audit("monitor", "seed-builders", f"Loaded {len(seed['builders'])} builders for {code}.")
-    return body
 
 
 def mark_lifecycle_requested(school_code):
