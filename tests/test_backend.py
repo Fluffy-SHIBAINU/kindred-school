@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 
@@ -122,6 +123,129 @@ def test_startup_does_not_wipe_rows():
     with server.db() as conn:
         titles = [row["title"] for row in conn.execute("SELECT title FROM care_requests").fetchall()]
     assert "Keep me" in titles
+
+
+def walk_to_done():
+    saved = server.create_care(server.CareIn(school_code="BPS-107", action="air_check", role="parent"))
+    server.send_care(saved["id"], server.CareSend(draft="Please check the air.", subject="Air"))
+    server.assign_care(saved["id"], server.RoleIn(role="admin", builder="Example Builder"))
+    server.quote_care(saved["id"], server.RoleIn(role="builder", amount="1200", date="2026-12-20", note="Replace the unit"))
+    server.accept_quote(saved["id"], server.RoleIn(role="admin"))
+    return server.done_care(saved["id"], server.RoleIn(role="builder", note="Installed"))
+
+
+def test_role_is_checked_in_every_state_and_missing_role_is_not_admin():
+    finished = walk_to_done()
+    builder_before = finished["builder"]
+    for body in (server.RoleIn(role="parent"), server.RoleIn(role=""), None):
+        try:
+            server.assign_care(finished["id"], body)
+            raise AssertionError("assign should be refused")
+        except HTTPException as exc:
+            assert exc.status_code == 403
+    again = server.public_care(server.load_care(finished["id"]))
+    assert again["status"] == "done"
+    assert again["builder"] == builder_before
+
+
+def test_send_is_idempotent_and_early_reply_does_not_change_state():
+    calls = {"n": 0}
+    real = server.mailer.deliver
+
+    def wrapped(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    server.mailer.deliver = wrapped
+    try:
+        saved = server.create_care(server.CareIn(school_code="BPS-107", action="records", role="parent"))
+        first = server.send_care(saved["id"], server.CareSend(draft="Please send the records.", subject="Records"))
+        second = server.send_care(saved["id"], server.CareSend(draft="Please send the records again.", subject="Records"))
+    finally:
+        server.mailer.deliver = real
+    assert calls["n"] == 1
+    assert second["status"] == "sent"
+    assert len(second["thread"]) == len(first["thread"])
+    assert second["delivery"] != "simulated"
+    assert "demo" not in second["delivery"]
+    draft = server.create_care(server.CareIn(school_code="BPS-107", action="inspection", role="school"))
+    try:
+        server.reply_to_care(draft["id"], server.RoleIn(role="admin"))
+        raise AssertionError("early reply should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    assert server.load_care(draft["id"])["status"] == "drafting"
+
+
+def test_accept_requires_a_quote_and_an_assigned_builder():
+    saved = server.create_care(server.CareIn(school_code="BPS-107", action="air_check", role="parent"))
+    server.send_care(saved["id"], server.CareSend(draft="Please check the air.", subject="Air"))
+    assigned = server.assign_care(saved["id"], server.RoleIn(role="admin", builder="Example Builder"))
+    try:
+        server.accept_quote(saved["id"], server.RoleIn(role="admin"))
+        raise AssertionError("accept without a quote should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    assert server.load_care(saved["id"])["status"] == "assigned"
+    assert (server.field(server.load_care(saved["id"]), "quote_status", "") or "") == ""
+    open_request = server.create_care(server.CareIn(school_code="BPS-106", action="inspection", role="school"))
+    server.send_care(open_request["id"], server.CareSend(draft="Please inspect.", subject="Inspection"))
+    with server.db() as conn:
+        conn.execute(
+            "UPDATE care_requests SET quote_amount=?, quote_note=?, quote_status='pending' WHERE id=?",
+            ("900", "Look at the roof", open_request["id"]),
+        )
+    try:
+        server.accept_quote(open_request["id"], server.RoleIn(role="admin"))
+        raise AssertionError("accept without a builder should be refused")
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    row = server.load_care(open_request["id"])
+    assert row["status"] == "sent"
+    assert row["builder"] in ("", None)
+    assert server.field(row, "quote_status", "") == "pending"
+    assert assigned["builder"] == "Example Builder"
+
+
+def test_overdue_reply_writes_an_audit_and_a_notification():
+    saved = server.create_care(server.CareIn(school_code="BPS-107", action="air_check", role="parent"))
+    server.send_care(saved["id"], server.CareSend(draft="Please check the air.", subject="Air"))
+    with server.db() as conn:
+        conn.execute(
+            "UPDATE scheduled_jobs SET due_at=? WHERE kind='care_reply' AND ref_id=?",
+            ("2000-01-01T00:00:00Z", str(saved["id"])),
+        )
+    server.sweep_scheduled()
+    row = server.load_care(saved["id"])
+    assert row["status"] == "responded"
+    with server.db() as conn:
+        audits = conn.execute(
+            "SELECT action FROM audit WHERE action='responded' AND detail LIKE ?",
+            (f"%{saved['id']}%",),
+        ).fetchall()
+        notes = conn.execute(
+            "SELECT title FROM notifications WHERE role='parent'"
+        ).fetchall()
+    assert audits
+    assert notes
+    blob = " ".join(note["title"] for note in notes).lower()
+    assert "simulated" not in blob
+    assert "grok" not in blob
+
+
+def test_repair_without_a_type_gets_fallback_builders():
+    saved = server.create_repair_request(server.RepairIn(school_code="BPS-107", issue="Door sticks", evidence="Lobby"))
+    assert saved["request_type"] == "general"
+    assert saved["status"] == "researching"
+    ready = server.attach_seed_builders(saved["id"])
+    assert ready["status"] == "builders_ready"
+    assert ready["builders"]
+    packed = json.dumps(ready).lower()
+    assert "grok" not in packed
+    assert "simulated" not in packed
+    text, via = server.draft_text("alert", {"name": "Hernandez", "id": "BPS-107"})
+    assert via == "kindred-bot"
+    assert "grok" not in text.lower()
 
 
 def test_admin_inbox_groups_by_school():

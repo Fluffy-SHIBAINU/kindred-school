@@ -62,7 +62,41 @@
       .replace(/example\s*[–-]\s*verify before sending\.?\s*/gi, "")
       .replace(/\n*simulated reply \(demo\)\s*/gi, "")
       .replace(/\n*Intended recipient:[^\n]*/gi, "")
-      .replace(/\bsent \(simulated\)/gi, "Sent"));
+      .replace(/\bsent \(simulated\)/gi, "Sent")
+      .replace(/\bgrok\b/gi, "Kindred AI Bot")
+      .replace(/\bsimulated\b/gi, "sample"));
+  }
+  function statusLabel(status) {
+    return {
+      drafting: "Draft",
+      sent: "Sent",
+      responded: "Replied",
+      assigned: "Assigned",
+      in_progress: "In progress",
+      done: "Done",
+      researching: "Researching builders",
+      builders_ready: "Builders ready",
+      repair_requested: "Repair requested",
+      scheduled: "Scheduled",
+      open: "Open",
+      pending: "Quote submitted",
+      accepted: "Quote accepted",
+      rejected: "Quote not accepted",
+      recorded: "Recorded",
+      drafted: "Draft ready",
+      approved: "Approved",
+      submitted: "Submitted",
+      closed: "Closed",
+      replied: "Replied",
+      draft: "Draft"
+    }[status] || "Updated";
+  }
+  function friendlyError(text) {
+    const msg = String(text || "").trim();
+    if (!msg || msg.charAt(0) === "{" || msg.charAt(0) === "[") return "That didn't go through. Please try again.";
+    if (/cannot move from/i.test(msg)) return "That step isn't available yet.";
+    if (/this role cannot/i.test(msg)) return "You can't make that change from this view.";
+    return msg;
   }
   function roomLabel(r) {
     if (!r) return "A room";
@@ -338,8 +372,8 @@
     if (s.buildbps) {
       blocks.push('<div class="block"><h3>2015 visit ' + badge("", "Real") + "</h3><p>Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ". That visit is ten years old.</p></div>");
     }
-    if (state.mode === "admin" && s.simulated && Object.keys(s.simulated).length) {
-      const bits = Object.entries(s.simulated).map(([k, v]) => k.split(" / ")[0] + " " + v).join(". ");
+    if (state.mode === "admin" && s.building_systems && Object.keys(s.building_systems).length) {
+      const bits = Object.entries(s.building_systems).map(([k, v]) => k.split(" / ")[0] + " " + v).join(". ");
       blocks.push('<div class="block"><h3>Building systems</h3><p>' + esc(bits) + ".</p></div>");
     }
     return blocks.join("");
@@ -389,7 +423,7 @@
       (step === "submitted" ? '<button type="button" class="light" id="act-close">Mark closed</button>' : "") +
       '<button type="button" class="light" id="act-fixed">Mark fixed</button>' +
       "</div>" +
-      (step ? '<p class="status">Repair request: ' + esc(step) + ".</p>" : '<p class="status">No repair request yet.</p>') +
+      (step ? '<p class="status">Repair request: ' + esc(statusLabel(step)) + ".</p>" : '<p class="status">No repair request yet.</p>') +
       (w.text ? '<pre class="where" style="white-space:pre-wrap">' + esc(w.text) + "</pre>" + fb(s.id + ":work") : "") +
       '<p class="status">Family voices: ' + (voiceCount(s.id) >= 5 ? voiceCount(s.id) + " · " + esc(listStatus(s.id) || "on committee list") : "under 5, hidden") + ".</p>" +
       "</div>";
@@ -632,7 +666,7 @@
       const line = "Ventilation was " + (s.buildbps.vent || "not rated") + ". Air quality was " + (s.buildbps.aq || "not rated") + ".";
       cards.push({ level: "watch", html: cardShell("watch", "Check", title, line, meter(70), flowSlot(s, "check"), "<p>BuildBPS visit, 2015. Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ".</p>") });
     }
-    if (s.simulated && Object.keys(s.simulated).length) missing.push("building systems");
+    if (s.building_systems && Object.keys(s.building_systems).length) missing.push("building systems");
     const rank = { bad: 0, watch: 1, good: 2 };
     cards.sort((a, b) => rank[a.level] - rank[b.level]);
     return { cards: issueCarousel(cards), missing: missing };
@@ -672,9 +706,10 @@
     })));
   }
   function statusPill(status) {
-    const key = status === "drafting" || status === "in_progress" ? "in_progress" : status;
-    const label = { in_progress: "In progress", sent: "Sent", responded: "Responded", done: "Done" }[key] || status;
-    return '<span class="pill pill-' + esc(key) + '">' + esc(label) + "</span>";
+    const key = status === "drafting" ? "in_progress" : status;
+    const known = { in_progress: 1, sent: 1, responded: 1, done: 1, assigned: 1 };
+    const cls = known[key] ? key : "sent";
+    return '<span class="pill pill-' + esc(cls) + '">' + esc(statusLabel(status)) + "</span>";
   }
   function progressHtml(item) {
     const steps = [["drafting", "In progress"], ["sent", "Sent"], ["responded", "Responded"], ["done", "Done"]];
@@ -759,6 +794,22 @@
       if (state.mode === "builder") loadBuilderCare();
     }).catch(() => {});
   }
+  function adminCareActions(item) {
+    const buttons = [];
+    const status = item.status;
+    if (status !== "done") buttons.push({ act: "care-approve", request: item.id, label: "Approve priority" });
+    if (status === "drafting" || status === "sent" || status === "responded") {
+      buttons.push({ act: "care-assign", request: item.id, label: "Assign builder" });
+    }
+    if (status === "sent") buttons.push({ act: "care-reply", request: item.id, label: "Reply" });
+    const hasQuote = item.quote_status === "pending" && (item.quote_amount || item.quote_note);
+    if (hasQuote && item.builder && (status === "assigned" || status === "in_progress")) {
+      buttons.push({ act: "care-accept", request: item.id, label: "Accept quote" });
+      buttons.push({ act: "care-reject", request: item.id, label: "Reject quote" });
+    }
+    if (status !== "done") buttons.push({ act: "care-close", request: item.id, label: "Close" });
+    return buttons;
+  }
   function loadAdminInbox() {
     const el = document.getElementById("admin-inbox");
     if (!el) return;
@@ -767,18 +818,44 @@
       el.innerHTML = "<h3>Inbox</h3>" + (schools.length ? schools.slice(0, 4).map((group) =>
         "<p><strong>" + esc(group.school_name || group.school_code) + "</strong></p>" +
         (group.requests || []).slice(0, 3).map((item) =>
-          "<p>" + esc(item.title) + " <span class=\"note\">" + esc(item.status) + "</span></p>" +
-          pilotButtons([
-            { act: "care-approve", request: item.id, label: "Approve priority" },
-            { act: "care-assign", request: item.id, label: "Assign builder" },
-            { act: "care-reply", request: item.id, label: "Reply" },
-            { act: "care-accept", request: item.id, label: "Accept quote" },
-            { act: "care-reject", request: item.id, label: "Reject quote" },
-            { act: "care-close", request: item.id, label: "Close" }
-          ])
+          "<p>" + esc(item.title) + " " + statusPill(item.status) + "</p>" +
+          (item.quote_status === "pending" ? "<p class=\"note\">Quote submitted" + (item.quote_amount ? " · " + esc(item.quote_amount) : "") + "</p>" : "") +
+          pilotButtons(adminCareActions(item))
         ).join("")
       ).join("") : "<p class=\"note\">No requests yet.</p>");
     }).catch(() => {});
+  }
+  function builderQuoteBlock(job) {
+    const head = "<p><strong>" + esc(job.title) + "</strong> <span class=\"note\">" + esc(job.school_name || "") + "</span> " + statusPill(job.status) + "</p>";
+    if (!job.builder) {
+      return head + "<p class=\"note\">Waiting for the district to assign a builder.</p>";
+    }
+    if (job.quote_status === "pending") {
+      return head + "<p class=\"note\">Quote submitted</p><p>" +
+        esc(job.quote_amount || "Amount not listed") +
+        (job.quote_date ? " · " + esc(job.quote_date) : "") + "</p>" +
+        (job.quote_note ? "<p>" + esc(job.quote_note) + "</p>" : "") +
+        "<p class=\"note\">Waiting for the district to accept it.</p>";
+    }
+    if (job.status === "in_progress") {
+      return head + "<p class=\"note\">Quote accepted. The work is in progress.</p>" +
+        (job.quote_amount ? "<p>" + esc(job.quote_amount) + (job.quote_date ? " · " + esc(job.quote_date) : "") + "</p>" : "") +
+        "<label class=\"note\">Note<textarea id=\"quote-note-" + esc(job.id) + "\">" + esc(job.note || "") + "</textarea></label>" +
+        pilotButtons([{ act: "care-done", request: job.id, label: "Mark done", suggest: true }]);
+    }
+    if (job.quote_status === "accepted") {
+      return head + "<p class=\"note\">Quote accepted</p>" +
+        pilotButtons([{ act: "care-progress", request: job.id, label: "Mark in progress", suggest: true }]);
+    }
+    if (job.status === "assigned" || job.quote_status === "rejected") {
+      return head +
+        (job.quote_status === "rejected" ? "<p class=\"note\">The last quote was not accepted. Send another.</p>" : "") +
+        "<label class=\"note\">Amount<input id=\"quote-amount-" + esc(job.id) + "\" value=\"" + esc(job.quote_amount || "") + "\"></label>" +
+        "<label class=\"note\">Date<input id=\"quote-date-" + esc(job.id) + "\" value=\"" + esc(job.quote_date || "") + "\"></label>" +
+        "<label class=\"note\">Note<textarea id=\"quote-note-" + esc(job.id) + "\">" + esc(job.quote_note || "") + "</textarea></label>" +
+        pilotButtons([{ act: "care-quote", request: job.id, label: "Submit quote", suggest: true }]);
+    }
+    return head + "<p class=\"note\">Waiting for the district to assign a builder.</p>";
   }
   function loadBuilderCare() {
     fetch("/api/builder/jobs").then((r) => r.ok ? r.json() : { open: [], assigned: [] }).then((data) => {
@@ -786,17 +863,7 @@
       const el = document.getElementById("builder-care");
       if (!el) return;
       const jobs = (data.assigned || []).concat(data.open || []).filter((job) => job.status !== "done");
-      el.innerHTML = jobs.length ? jobs.slice(0, 4).map((job) =>
-        "<p><strong>" + esc(job.title) + "</strong> <span class=\"note\">" + esc(job.school_name || "") + " · " + esc(job.status) + "</span></p>" +
-        "<label class=\"note\">Amount<input id=\"quote-amount-" + esc(job.id) + "\" value=\"" + esc(job.quote_amount || "") + "\"></label>" +
-        "<label class=\"note\">Date<input id=\"quote-date-" + esc(job.id) + "\" value=\"" + esc(job.quote_date || "") + "\"></label>" +
-        "<label class=\"note\">Note<textarea id=\"quote-note-" + esc(job.id) + "\">" + esc(job.quote_note || "") + "</textarea></label>" +
-        pilotButtons([
-          { act: "care-quote", request: job.id, label: "Write a quote" },
-          { act: "care-progress", request: job.id, label: "Mark in progress" },
-          { act: "care-done", request: job.id, label: "Mark done" }
-        ])
-      ).join("") : "<p class=\"note\">Assigned and open quotes show up here.</p>";
+      el.innerHTML = "<h3>Quotes</h3>" + (jobs.length ? jobs.slice(0, 4).map(builderQuoteBlock).join("") : "<p class=\"note\">Assigned and open quotes show up here.</p>");
     }).catch(() => {});
   }
   function shortTime(value) {
@@ -929,7 +996,7 @@
     if (tone.heatSevere || tone.heatWatch) {
       rows.push({ type: "cooling_repair", trade: "HVAC/cooling", label: "Request cooling repair quote", issue: tone.heatSevere ? "Too hot in class today" : "Classrooms are getting hot" });
     }
-    const boiler = s.simulated && s.simulated["Boiler / heating plant"];
+    const boiler = s.building_systems && s.building_systems["Boiler / heating plant"];
     const cold = s.heat && s.heat.tempHigh != null && s.heat.tempHigh < 65 && !tone.heatWatch && !tone.heatSevere;
     if (cold || (boiler && boiler !== "Good")) {
       rows.push({ type: "heating_repair", trade: "boiler/HVAC", label: "Request heating repair", issue: "Heating or the boiler needs a repair" });
@@ -1083,7 +1150,7 @@
     const repairs = repairsFor(s.id);
     const n = care.length + repairs.length;
     const rows = care.slice(0, 4).map((item) => "<p><strong>" + esc(item.title) + "</strong> " + statusPill(item.status) + "</p>").join("") +
-      repairs.slice(0, 3).map((item) => "<p><strong>" + esc(requestTitle(item.request_type) || item.issue) + "</strong> <span class=\"note\">" + esc(item.status) + "</span></p>").join("");
+      repairs.slice(0, 3).map((item) => "<p><strong>" + esc(requestTitle(item.request_type) || item.issue) + "</strong> " + statusPill(item.status) + "</p>").join("");
     return { level: "watch", html: '<article class="verdict"><p class="verdict-line">Requests (' + n + ")</p>" + (rows || '<p class="note">No requests yet.</p>') + "</article>" };
   }
   function roleCarousel(s) {
@@ -1221,7 +1288,7 @@
   }
   function jobCard(job, openJob) {
     return '<article class="req"><p><strong>' + esc(job.schoolName) + "</strong> " + (openJob ? '<span class="pill pill-sent">Open</span>' : '<span class="pill pill-in_progress">Assigned</span>') + "</p>" +
-      "<p>" + esc(job.title) + "</p><p class=\"note\">" + esc(job.builder || "No builder yet") + " · " + esc(job.statusLine || job.status) + "</p>" +
+      "<p>" + esc(job.title) + "</p><p class=\"note\">" + esc(job.builder || "No builder yet") + " · " + esc(job.statusLine || statusLabel(job.status)) + "</p>" +
       builderButtons(job) + "</article>";
   }
   function builderPanel() {
@@ -1722,11 +1789,11 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body || {})
     }).then((res) => res.ok ? res.json() : res.text().then((t) => {
-      let msg = t || "The server did not answer.";
+      let msg = "That didn't go through. Please try again.";
       try {
         const parsed = JSON.parse(t);
-        if (typeof parsed.detail === "string") msg = parsed.detail;
-      } catch (e) { /* keep the raw text */ }
+        if (typeof parsed.detail === "string") msg = friendlyError(parsed.detail);
+      } catch (e) { /* keep the friendly line */ }
       return Promise.reject(new Error(msg));
     }));
   }

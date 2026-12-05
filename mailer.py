@@ -22,13 +22,11 @@ def deliver(kind, role_label, school_name, recipient, letter, request_id):
     intended = ""
     if mode != "live":
         intended = recipient or ""
-        if intended:
-            text += f"\n\nIntended recipient: {intended}"
     key = (os.environ.get("RESEND_API_KEY") or "").strip()
     dest = recipient if mode == "live" else (os.environ.get("DEMO_INBOX") or "").strip()
     reply_to = (os.environ.get("REPLY_TO") or "").strip().replace("{id}", str(request_id or ""))
     result = {
-        "delivery": "simulated",
+        "delivery": "recorded",
         "intended": intended,
         "mode": mode,
         "subject": subject,
@@ -56,8 +54,8 @@ def deliver(kind, role_label, school_name, recipient, letter, request_id):
     try:
         with urllib.request.urlopen(req, timeout=8) as resp:
             resp.read()
-        result["delivery"] = "sent" if mode == "live" else "demo"
+        result["delivery"] = "sent" if mode == "live" else "recorded"
     except Exception as exc:
-        result["delivery"] = "simulated"
+        result["delivery"] = "recorded"
         result["error"] = str(exc)
     return result

@@ -157,7 +157,7 @@ Approve & send can hand the letter to Resend. `SEND_MODE` defaults to `demo`: th
 
 `MAIL_FROM` defaults to `Kindred AI School <onboarding@resend.dev>`. `REPLY_TO` is optional. Use `{id}` in it when the reply address should carry the request id, such as `requests+{id}@domain`. The requester's own email is never written into the letter.
 
-In demo mode, about 10 seconds after send, one timer adds a simulated reply to the thread, marks the request responded, and rings the bell. `POST /api/inbound/email` is there for a later real reply. It accepts `{to, from, subject, text}`, reads the id from `req-<id>@` or `+<id>@`, and accepts either `Authorization: Bearer` with `BOT_TOKEN` or the same `X-Kindred-Signature`.
+In demo mode, about 10 seconds after send, the server adds one reply to the thread, marks the request responded, writes an audit row, and rings the bell. The reply and the builder fallback are stored with a due time, so a restart still finishes them. `POST /api/inbound/email` is there for a later real reply. It accepts `{to, from, subject, text}`, reads the id from `req-<id>@` or `+<id>@`, and accepts either `Authorization: Bearer` with `BOT_TOKEN` or the same `X-Kindred-Signature`.
 
 ## Real and simulated
 
