@@ -48,6 +48,7 @@
   let LIFE = { demoSchoolId: "", builderName: "Rivera HVAC", issues: [] };
   let LEARN = [];
   let REPAIRS = [];
+  let CARE = [];
   let map, cluster;
 
   function esc(v) {
@@ -463,6 +464,8 @@
       (b.index != null ? ' data-index="' + esc(b.index) + '"' : "") +
       (b.type ? ' data-type="' + esc(b.type) + '"' : "") +
       (b.trade ? ' data-trade="' + esc(b.trade) + '"' : "") +
+      (b.kind ? ' data-kind="' + esc(b.kind) + '"' : "") +
+      (b.card ? ' data-card="' + esc(b.card) + '"' : "") +
       ">" + actionIcon(b.act, b.label) + "<span>" + esc(b.label) + "</span></button>"
     ).join("") + "</div>";
   }
@@ -562,7 +565,7 @@
         "<p>" + esc(s.air.co2N) + " fresh sensors. PM2.5 median " + esc(s.air.pmMed) + ".</p>" +
         (s.air.fault ? "<p>A sensor in " + esc(roomLabel(s.air.fault.room)) + " read " + esc(s.air.fault.val) + " ppm. That number is not the room reading.</p>" : "") +
         "<p class=\"note\">TerraBase, about 10:09 AM ET on Dec 5, 2026. Moderate starts at " + T.air.co2Watch + " ppm.</p>";
-      cards.push({ level: level, html: cardShell(level, "Air", title, line, meter(place(s.air.co2High || s.air.co2Med, T.air.co2Watch, T.air.co2Severe)), verdictButtons(level, "Classroom air at " + s.name), ev) });
+      cards.push({ level: level, html: cardShell(level, "Air", title, line, meter(place(s.air.co2High || s.air.co2Med, T.air.co2Watch, T.air.co2Severe)), flowSlot(s, "air"), ev) });
     } else if (s.region !== "ma") missing.push("classroom air");
     if (s.heat && (s.heat.tempHigh != null || s.heat.tempMed != null)) {
       const level = tone.heatSevere ? "bad" : tone.heatWatch ? "watch" : "good";
@@ -573,7 +576,7 @@
         : "Some classrooms hit " + high + "°F. Above " + T.heat.watchF + "°F is too hot to learn well.";
       const rooms = (s.heat.hotRooms || []).map((r) => esc(roomLabel(r[0])) + " " + r[1] + "°F").join(" · ");
       const ev = "<p>" + (rooms || "No room was over the line.") + "</p><p class=\"note\">78°F is the line for High. Council list: 2025 docket 0149.</p>";
-      cards.push({ level: level, html: cardShell(level, "Heat", title, line, meter(place(classTemp(s), T.heat.watchF, T.heat.severeRoomF)), verdictButtons(level, "Classroom temperature at " + s.name), ev) });
+      cards.push({ level: level, html: cardShell(level, "Heat", title, line, meter(place(classTemp(s), T.heat.watchF, T.heat.severeRoomF)), flowSlot(s, "heat"), ev) });
     } else missing.push("temperature");
     if (s.asthma && s.asthma.prev != null) {
       const level = tone.asthmaSevere ? "bad" : tone.asthmaWatch ? "watch" : "good";
@@ -583,7 +586,7 @@
         ? prev + "% of students in the nurse file have asthma, and the building also has a heat or air problem."
         : prev + "% of students in the nurse file have asthma. The state average is " + T.stateAsthmaAverage + "%.";
       const ev = "<p>" + esc(s.asthma.pctile) + "th percentile. Nurse-file enrollment about " + esc(s.asthma.enr) + ".</p><p class=\"note\">MA DPH school-nurse file, MassDEP workbook updated Dec 5, 2025.</p>";
-      cards.push({ level: level, html: cardShell(level, "Asthma", title, line, meter(place(s.asthma.prev, T.stateAsthmaAverage, 20)), verdictButtons(level, "Asthma at " + s.name), ev) });
+      cards.push({ level: level, html: cardShell(level, "Asthma", title, line, meter(place(s.asthma.prev, T.stateAsthmaAverage, 20)), flowSlot(s, "asthma"), ev) });
     } else missing.push("asthma");
     const waterGap = waterHidden(s);
     if (!waterGap && s.water) {
@@ -596,17 +599,12 @@
           ? "Lead is " + rnd(lead) + " µg/L. The action level is " + T.water.leadActionPpb + "."
           : "The highest lead we have is " + lead + " µg/L, under the " + T.water.leadActionPpb + " µg/L action level.";
       const ev = "<p>" + esc(s.water.text || "") + "</p>" + (s.water.date ? "<p class=\"note\">Sampled " + esc(s.water.date) + ".</p>" : "");
-      cards.push({ level: level, html: cardShell(level, "Water", title, line, meter(place(lead || 0, T.water.leadActionPpb, T.water.leadActionPpb)), verdictButtons(level, "Drinking water at " + s.name), ev) });
+      cards.push({ level: level, html: cardShell(level, "Water", title, line, meter(place(lead || 0, T.water.leadActionPpb, T.water.leadActionPpb)), flowSlot(s, "water"), ev) });
     } else if (s.water || s.region === "boston") missing.push("water");
     if (s.buildbps) {
       const title = "Keep an eye on it: this hasn't been checked since 2015.";
       const line = "Ventilation was " + (s.buildbps.vent || "not rated") + ". Air quality was " + (s.buildbps.aq || "not rated") + ".";
-      const buttons = pilotButtons([
-        { act: "fix", topic: "Ask the principal and facilities for a current ventilation inspection at " + s.name + ".", label: "Ask for a new air check", suggest: true },
-        { act: "records", topic: "Public records request for the latest ventilation and HVAC report at " + s.name + ", and the work done since 2015.", label: "Request the records" },
-        { act: "committee", topic: "A two-minute public comment: ventilation at " + s.name + " has not been checked since 2015.", label: "Take it to the School Committee" }
-      ]);
-      cards.push({ level: "watch", html: cardShell("watch", "Check", title, line, meter(70), buttons, "<p>BuildBPS visit, 2015. Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ".</p>") });
+      cards.push({ level: "watch", html: cardShell("watch", "Check", title, line, meter(70), flowSlot(s, "check"), "<p>BuildBPS visit, 2015. Ventilation " + esc(s.buildbps.vent || "not rated") + ". Air quality " + esc(s.buildbps.aq || "not rated") + ".</p>") });
     }
     if (s.simulated && Object.keys(s.simulated).length) missing.push("building systems");
     const rank = { bad: 0, watch: 1, good: 2 };
@@ -628,6 +626,100 @@
     if (tone.tier === "yellow" && tone.waterWatch) return "write";
     return "alert";
   }
+  const PARENT_FLOWS = [
+    { kind: "air_check", label: "Ask for a new air check" },
+    { kind: "records", label: "Request the records" },
+    { kind: "committee", label: "Take it to the School Committee" }
+  ];
+  const SCHOOL_FLOWS = [
+    { kind: "inspection", label: "Request inspection from facilities" },
+    { kind: "sensor", label: "Add a CO2 sensor to those rooms" },
+    { kind: "tell", label: "Tell parents what's happening" }
+  ];
+  function roleActions(school, card) {
+    const rows = state.mode === "school" ? SCHOOL_FLOWS : PARENT_FLOWS;
+    return pilotButtons(rows.map((row, i) => ({
+      act: "flow-start", kind: row.kind, card: card, school: school.id, label: row.label, suggest: i === 0
+    })));
+  }
+  function statusPill(status) {
+    const label = { in_progress: "In progress", sent: "Sent", responded: "Responded", done: "Done" }[status] || status;
+    return '<span class="pill pill-' + esc(status) + '">' + esc(label) + "</span>";
+  }
+  function progressHtml(item) {
+    const steps = [["in_progress", "In progress"], ["sent", "Sent"], ["responded", "Responded"], ["done", "Done"]];
+    const at = steps.findIndex((step) => step[0] === item.status);
+    const times = item.step_times || {};
+    return '<div class="steps">' + steps.map((step, i) =>
+      '<div class="step' + (i <= at ? " on" : "") + (i === at ? " cur " + step[0] : "") + '"><i></i><span>' + step[1] + "</span><small>" + esc(times[step[0]] || "") + "</small></div>"
+    ).join("") + "</div>";
+  }
+  function myRequests() {
+    const rows = (CARE || []).filter((item) => item.role === state.mode);
+    if (!rows.length) return "";
+    return '<div class="block"><h3>My requests</h3>' + rows.slice(0, 6).map((item) =>
+      '<article class="req"><p><strong>' + esc(item.title) + "</strong> " + statusPill(item.status) + '</p><p class="note">' + esc(item.school_name) + "</p>" + progressHtml(item) + "</article>"
+    ).join("") + "</div>";
+  }
+  function flowSlot(school, card) {
+    const flow = state.flow;
+    if (!flow || flow.card !== card || flow.school !== school.id) return roleActions(school, card);
+    if (flow.phase === "writing") return '<p class="shimmer">Kindred AI Bot is writing your letter…</p>';
+    if (flow.phase === "sent") {
+      return '<div class="sent-mark" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24" fill="none" stroke="#1c7a45" stroke-width="3"/><path class="draw" d="M14 27 l8 8 l16-16" fill="none" stroke="#1c7a45" stroke-width="3" stroke-linecap="round"/></svg></div>' +
+        "<p>Sent to " + esc(flow.recipient) + ". We'll notify you when they respond.</p>" +
+        (flow.request ? statusPill(flow.request.status) + progressHtml(flow.request) : "");
+    }
+    const sendLabel = state.mode === "parent" ? "Send" : "Approve & send";
+    return '<label class="note">Letter<textarea id="flow-draft">' + esc(flow.draft || "") + "</textarea></label>" +
+      pilotButtons([
+        { act: "flow-edit", label: "Edit" },
+        { act: "flow-send", label: sendLabel, suggest: true }
+      ]);
+  }
+  function schoolWorkCard(s) {
+    return '<article class="verdict watch"><p class="verdict-line">What you can do</p><p>Kindred AI Bot drafts the note. You approve it.</p>' + flowSlot(s, "school") + "</article>";
+  }
+  function upsertCare(row) {
+    const next = (CARE || []).filter((item) => item.id !== row.id);
+    next.unshift(row);
+    CARE = next;
+  }
+  function startFlow(button) {
+    const school = byId(button.dataset.school || state.selected);
+    if (!school || !button.dataset.kind) return;
+    state.flow = { card: button.dataset.card || "school", school: school.id, kind: button.dataset.kind, phase: "writing", draft: "", recipient: "" };
+    renderPanel();
+    const started = Date.now();
+    api("/api/care", { school_code: school.id, action: button.dataset.kind, role: state.mode }).then((row) => {
+      setTimeout(() => {
+        if (!state.flow || state.flow.kind !== row.action || state.flow.school !== school.id) return;
+        state.flow.phase = "draft";
+        state.flow.draft = row.draft;
+        state.flow.recipient = row.recipient;
+        state.flow.request = row;
+        upsertCare(row);
+        renderPanel();
+      }, Math.max(0, 700 - (Date.now() - started)));
+    }).catch((err) => {
+      state.flow = null;
+      state.banner = err.message;
+      renderPanel();
+    });
+  }
+  function sendFlow() {
+    const flow = state.flow;
+    if (!flow || !flow.request) return;
+    const box = document.getElementById("flow-draft");
+    const draft = box ? box.value : flow.draft;
+    api("/api/care/" + flow.request.id + "/send", { draft: draft }).then((row) => {
+      flow.phase = "sent";
+      flow.recipient = row.recipient;
+      flow.request = row;
+      upsertCare(row);
+      renderPanel();
+    }).catch((err) => { state.banner = err.message; renderPanel(); });
+  }
   function parentPanel() {
     const s = byId(state.selected || state.childSchool || LIFE.demoSchoolId);
     if (!s) return "";
@@ -643,7 +735,7 @@
       ? '<p class="quiet">Some checks aren\'t public yet for this school (' + esc(pack.missing.join(", ")) + ").</p>" +
         pilotButtons([{ act: "records", topic: "Public records for what is not public yet at " + s.name + ": " + pack.missing.join(", ") + ".", label: "Ask for this data", suggest: true }])
       : "";
-    return panelShell("Parent", s.name, "", "", saved + draftHtml + pack.cards + quiet);
+    return panelShell("Parent", s.name, "", "", saved + draftHtml + pack.cards + quiet + myRequests());
   }
   function repairsFor(schoolId) {
     return (REPAIRS || []).filter((item) => item.school_code === schoolId);
@@ -763,11 +855,7 @@
         { act: issue && issue.suggested === "done" ? "done" : "fix", issue: issue && issue.id, school: s.id, topic: "Mark the ventilation work done at " + s.name + " and record the new reading.", label: "Mark done with a photo and a new reading" }
       ]);
     } else {
-      buttons = pilotButtons([
-        { act: "fix", school: s.id, topic: "Request a current ventilation inspection from facilities at " + s.name + ". The " + year + " visit said ventilation was " + vent + ".", label: "Request inspection from facilities", suggest: true },
-        { act: "fix", school: s.id, topic: "Add a CO2 sensor in the rooms at " + s.name + " that have not been checked since " + year + ".", label: "Add a CO2 sensor to those rooms" },
-        { act: "ask", school: s.id, topic: "Tell parents what is happening about ventilation at " + s.name + " since the " + year + " inspection.", label: "Tell parents what's happening" }
-      ]);
+      buttons = flowSlot(s, "stale");
     }
     return '<article class="verdict watch"><p class="verdict-line">Keep an eye on it: this hasn\'t been checked since ' + year + '.</p><p>' + esc(note) + "</p>" + buttons + "</article>";
   }
@@ -797,7 +885,7 @@
       s.name,
       issue && issue.suggested === "approve" ? "Ready for you" : (issue ? issue.statusLine : sensor.label),
       issue ? issue.title : sensor.why,
-      save + list + routerBlock(s, issue && issue.suggested === "repair" ? issueRequestType(issue) : "") + staleBlock(s) + (issue ? schoolButtons(issue) : "<p>No open repair at this school.</p>") + evidenceBlock(s)
+      save + (s.buildbps ? "" : schoolWorkCard(s)) + list + routerBlock(s, issue && issue.suggested === "repair" ? issueRequestType(issue) : "") + staleBlock(s) + (issue ? schoolButtons(issue) : "") + myRequests() + evidenceBlock(s)
     );
   }
   function adminButtons(issue) {
@@ -1390,6 +1478,13 @@
     const act = t.dataset.act;
     const id = t.dataset.issue;
     state.banner = "";
+    if (act === "flow-start") { startFlow(t); return; }
+    if (act === "flow-edit") {
+      const box = document.getElementById("flow-draft");
+      if (box) box.focus();
+      return;
+    }
+    if (act === "flow-send") { sendFlow(); return; }
     if (act === "save-child" || act === "save-school") {
       const schoolId = state.selected || (act === "save-child" ? state.childSchool : state.mySchool) || LIFE.demoSchoolId;
       if (!schoolId) return;
@@ -1467,12 +1562,14 @@
     fetch("/api/schools").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("schools.json").then((r) => r.json())),
     fetch("/api/thresholds").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("thresholds.json").then((r) => r.json())),
     fetch("/api/lifecycle").then((r) => r.ok ? r.json() : { issues: [], demoSchoolId: "" }).catch(() => ({ issues: [], demoSchoolId: "" })),
-    fetch("/api/repair-requests").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] }))
+    fetch("/api/repair-requests").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] })),
+    fetch("/api/care").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] }))
   ]).then((pair) => {
     DATA = pair[0];
     T = pair[1];
     LIFE = pair[2] || LIFE;
     REPAIRS = (pair[3] && pair[3].requests) || [];
+    CARE = (pair[4] && pair[4].requests) || [];
     const asked = new URLSearchParams(location.search).get("role");
     if (asked === "parent" || asked === "school" || asked === "builder" || asked === "admin") {
       state.mode = asked;

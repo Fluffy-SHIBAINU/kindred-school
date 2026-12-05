@@ -98,6 +98,17 @@ def init_db():
               status TEXT, builders TEXT, researched_by TEXT,
               request_type TEXT, trade TEXT
             );
+            CREATE TABLE IF NOT EXISTS care_requests (
+              id INTEGER PRIMARY KEY,
+              ts TEXT, role TEXT, school_code TEXT, action TEXT,
+              title TEXT, recipient TEXT, draft TEXT, status TEXT,
+              step_times TEXT, urgency INTEGER, approved INTEGER,
+              builder TEXT, quote TEXT, note TEXT
+            );
+            CREATE TABLE IF NOT EXISTS notices (
+              id INTEGER PRIMARY KEY,
+              ts TEXT, audience TEXT, text TEXT, request_id INTEGER, seen INTEGER
+            );
             """
         )
         ensure_column(conn, "feedback", "rule", "TEXT")
@@ -762,6 +773,7 @@ def startup():
     load_catalog()
     seed_issue()
     seed_repair_request()
+    seed_care()
     audit("monitor", "startup", f"Catalog loaded from {CATALOG.get('source')}.")
 
 
@@ -1603,6 +1615,161 @@ def get_repair_request(request_id: int):
     if not row:
         raise HTTPException(404, "No repair request")
     return public_repair(row)
+
+
+CARE_ACTIONS = {
+    "air_check": ("New air check", "the principal and facilities"),
+    "records": ("Records request", "the Boston Public Schools records office"),
+    "committee": ("School Committee comment", "the Boston School Committee"),
+    "inspection": ("Inspection request", "BPS Facilities"),
+    "sensor": ("CO2 sensor request", "BPS Facilities"),
+    "tell": ("Note to parents", "families at this school"),
+    "quote": ("Quote", "the school"),
+}
+
+
+class CareIn(BaseModel):
+    school_code: str
+    action: str
+    role: str | None = "parent"
+
+
+class CareSend(BaseModel):
+    draft: str | None = ""
+
+
+def clock_now():
+    return datetime.now().strftime("%I:%M %p").lstrip("0")
+
+
+def care_letter(action, school, evidence_text, role):
+    title, recipient = CARE_ACTIONS[action]
+    name = (school or {}).get("name") or "the school"
+    address = (school or {}).get("address") or ""
+    who = "parent" if role == "parent" else "school admin"
+    body = (
+        f"{name}\n{address}\n\n"
+        f"Hello,\n\n"
+        f"This is a {title.lower()} for {name}. Please send it to {recipient}.\n\n"
+        f"{(evidence_text or '').strip() or 'The school file shows this needs a person.'}\n\n"
+        f"A person at the school approves this before it goes out. Nothing here is medical advice.\n\n"
+        f"Sincerely,\nA {who} at {name}"
+    )
+    return title, recipient, body
+
+
+def public_care(row):
+    try:
+        times = json.loads(row["step_times"] or "{}")
+    except json.JSONDecodeError:
+        times = {}
+    school = find_school(row["school_code"])
+    return {
+        "id": row["id"],
+        "ts": row["ts"],
+        "role": row["role"] or "",
+        "school_code": row["school_code"],
+        "school_name": (school or {}).get("name") or row["school_code"],
+        "action": row["action"] or "",
+        "title": row["title"] or "",
+        "recipient": row["recipient"] or "",
+        "draft": row["draft"] or "",
+        "status": row["status"] or "",
+        "step_times": times,
+        "urgency": row["urgency"] or 0,
+        "approved": bool(row["approved"]),
+        "builder": row["builder"] or "",
+        "quote": row["quote"] or "",
+        "note": row["note"] or "",
+    }
+
+
+def insert_care(role, school_code, action, title, recipient, draft, status, times, urgency=40, approved=0, builder="", quote="", note=""):
+    with db() as conn:
+        cur = conn.execute(
+            """INSERT INTO care_requests
+               (ts, role, school_code, action, title, recipient, draft, status, step_times, urgency, approved, builder, quote, note)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (iso_now(), role, school_code, action, title, recipient, draft, status, json.dumps(times), urgency, approved, builder, quote, note),
+        )
+        row = conn.execute("SELECT * FROM care_requests WHERE id=?", (cur.lastrowid,)).fetchone()
+    return public_care(row)
+
+
+def seed_care():
+    with db() as conn:
+        count = conn.execute("SELECT COUNT(*) AS n FROM care_requests").fetchone()["n"]
+    if count:
+        return
+    school = find_school("BPS-107") or (CATALOG["boston"][0] if CATALOG.get("boston") else None)
+    if not school:
+        return
+    code = school["id"]
+    ev = evidence(school)
+    samples = [
+        ("parent", "records", "sent", 55, 0, "", "Records request is with the district."),
+        ("parent", "air_check", "responded", 80, 1, "", "Facilities replied to your air-check request."),
+        ("school", "inspection", "in_progress", 90, 0, "", ""),
+        ("school", "tell", "done", 30, 1, "Rivera HVAC", "Room 204 is back to normal."),
+    ]
+    order = ["in_progress", "sent", "responded", "done"]
+    for role, action, status, urgency, approved, builder, note in samples:
+        title, recipient, draft = care_letter(action, school, ev, role)
+        at = order.index(status)
+        times = {step: clock_now() for step in order[: at + 1]}
+        insert_care(role, code, action, title, recipient, draft, status, times, urgency, approved, builder, "", note)
+    audit("monitor", "seed-care", f"Seeded demo requests for {code}.")
+
+
+@app.get("/api/care")
+def list_care():
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM care_requests ORDER BY urgency DESC, id DESC").fetchall()
+    return {"requests": [public_care(row) for row in rows]}
+
+
+@app.post("/api/care")
+def create_care(body: CareIn):
+    action = (body.action or "").strip()
+    if action not in CARE_ACTIONS:
+        raise HTTPException(400, "Unknown action")
+    code = " ".join((body.school_code or "").split())
+    if not code:
+        raise HTTPException(400, "school_code is required")
+    role = (body.role or "parent").strip()
+    if role not in ("parent", "school", "builder", "admin"):
+        role = "parent"
+    school = find_school(code)
+    title, recipient, draft = care_letter(action, school, evidence(school) if school else "", role)
+    try:
+        urgency = int((school or {}).get("score") or 40)
+    except (TypeError, ValueError):
+        urgency = 40
+    saved = insert_care(role, code, action, title, recipient, draft, "in_progress", {"in_progress": clock_now()}, urgency)
+    audit("human", "care", f"#{saved['id']} {code} {action}")
+    return saved
+
+
+@app.post("/api/care/{request_id}/send")
+def send_care(request_id: int, body: CareSend | None = None):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No request")
+        try:
+            times = json.loads(row["step_times"] or "{}")
+        except json.JSONDecodeError:
+            times = {}
+        times["sent"] = clock_now()
+        draft = ((body.draft if body else None) or row["draft"] or "").strip()
+        conn.execute(
+            "UPDATE care_requests SET status='sent', draft=?, step_times=? WHERE id=?",
+            (draft, json.dumps(times), request_id),
+        )
+        row = conn.execute("SELECT * FROM care_requests WHERE id=?", (request_id,)).fetchone()
+    saved = public_care(row)
+    audit("human", "send", f"Sent #{request_id} to {saved['recipient']}. Nothing was emailed.")
+    return saved
 
 
 @app.post("/api/bot/repair-requests/{request_id}/builders")

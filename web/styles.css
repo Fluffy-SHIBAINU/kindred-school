@@ -347,6 +347,42 @@ button.kz.ks-marker { width: 44px; height: 56px; min-width: 44px; min-height: 56
 .job-photo { width: 100%; border-radius: 8px; margin: 8px 0; }
 .plain-list { margin: 8px 0; padding-left: 18px; }
 .quiet { color: var(--muted); font-size: 14px; margin: 12px 0 4px; }
+.shimmer {
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 10px;
+  color: #5e5e5e;
+  background: linear-gradient(90deg, #eee 0%, #fff 50%, #eee 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.1s linear infinite;
+}
+@keyframes shimmer { to { background-position: -200% 0; } }
+.sent-mark { width: 52px; height: 52px; margin: 8px 0; }
+.sent-mark svg { width: 52px; height: 52px; }
+.sent-mark .draw { stroke-dasharray: 48; stroke-dashoffset: 48; animation: drawcheck 0.6s ease forwards; }
+@keyframes drawcheck { to { stroke-dashoffset: 0; } }
+.pill { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 12px; letter-spacing: 0; text-transform: none; border: 1px solid transparent; }
+.pill-in_progress { background: #fff4d6; color: #8a5a00; animation: pillpulse 1.6s ease-in-out infinite; }
+.pill-sent { background: #e4eefc; color: #1d4e89; }
+.pill-responded { background: #f3e8ff; color: #6b21a8; }
+.pill-done { background: #e5f6ec; color: #1c7a45; }
+@keyframes pillpulse { 50% { opacity: 0.55; } }
+.steps { display: flex; gap: 6px; margin: 8px 0; }
+.step { flex: 1; min-width: 0; }
+.step i { display: block; width: 8px; height: 8px; border-radius: 50%; border: 1px solid #c8c8c2; background: #fff; margin-bottom: 4px; }
+.step.on i { background: #111; border-color: #111; }
+.step.cur.in_progress i { background: #E0B325; border-color: #E0B325; }
+.step.cur.sent i { background: #3b82f6; border-color: #3b82f6; }
+.step.cur.responded i { background: #7c3aed; border-color: #7c3aed; }
+.step.cur.done i { background: #1c7a45; border-color: #1c7a45; }
+.step span, .step small { display: block; font-size: 11px; line-height: 1.2; }
+.step small { color: var(--muted); min-height: 14px; }
+.req { border-top: 1px solid var(--line); padding: 8px 0; }
+.req p { margin: 0 0 4px; }
+#flow-draft, .req textarea, label.note textarea { width: 100%; min-height: 120px; margin-top: 6px; font: inherit; }
+@media (prefers-reduced-motion: reduce) {
+  .shimmer, .pill-in_progress, .sent-mark .draw { animation: none; }
+}
 .verdict { border-top: 1px solid var(--line); padding: 12px 0 4px; }
 .verdict-line { display: flex; gap: 8px; align-items: center; margin: 0 0 6px; font-size: 20px; letter-spacing: -0.03em; }
 .verdict.good .verdict-line { color: #1c7a45; }
