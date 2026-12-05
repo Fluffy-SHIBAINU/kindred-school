@@ -15,6 +15,67 @@ A map of Boston school buildings, and Massachusetts schools beside them. Green m
 
 Hackathon exercise. Public data, and a few simulated files that are labeled. Not Boston Public Schools policy. Not medical advice.
 
+## Backend architecture
+
+Parents, school admins, builders, and the district admin all use one Kindred AI School web app on Render. `server.py` keeps requests, messages, notifications, the audit log, and the learning store in SQLite. When a person asks for work, the server posts a signed webhook (`X-Kindred-Signature` HMAC) to the Grok Bot router **Kindred AI School Backend Handler**. That router sends the job to a specialist bot. Bots call back with `Authorization: Bearer` and `BOT_TOKEN`, for example `POST /api/bot/repair-requests/{id}/builders`. Nothing is sent until a person approves it.
+
+```mermaid
+flowchart LR
+  people[Parent, School admin, Builder, District admin] --> app[Kindred AI School web app]
+  app --> db[(SQLite)]
+  app -->|X-Kindred-Signature HMAC| router[Kindred AI School Backend Handler]
+  router --> monitor[KS Data Monitor]
+  router --> verifier[KS Data Verifier]
+  router --> lookup[KS School Lookup]
+  router --> repair[KS Escalation Repair]
+  router --> letter[KS Letter Drafter]
+  router --> alert[KS Parent Alert]
+  router --> audit[KS Approval Audit]
+  router --> health[KS Ops Health]
+  router --> learn[KS Learning Feedback]
+  repair -->|Bearer POST builders| app
+  letter -->|Bearer POST drafts| app
+  learn -->|Bearer POST proposals| app
+```
+
+KS Data Monitor watches sensor, water, and asthma readings. KS Data Verifier cross-checks them. KS School Lookup holds school and district facts. KS Escalation Repair finds three vetted builders with checked contacts and posts them back. KS Letter Drafter writes evidence-based letters. KS Parent Alert drafts parent notices. KS Approval Audit keeps the approval trail. KS Ops Health watches uptime. KS Learning Feedback learns from reviews.
+
+A fix request is stored first, then researched. A person edits the draft and clicks Approve & send. In `SEND_MODE=demo` the mail relay does not use the real recipient. The reply shows up in the bell and the thread. The district admin reviews it and assigns a builder. The builder quotes, or is already assigned, and the job can be marked done.
+
+```mermaid
+sequenceDiagram
+  actor Person as Parent or school
+  participant App as Kindred AI School
+  participant Bots as Grok job bots
+  actor Approver as Human
+  participant Mail as Mail relay
+  actor District as District admin
+  actor Builder as Builder
+  Person->>App: Pick a school and request a fix
+  App->>Bots: Signed webhook
+  Bots->>App: Draft letter and builders
+  Approver->>App: Edit, then Approve and send
+  App->>Mail: SEND_MODE demo
+  Mail-->>Person: Reply in the bell and thread
+  District->>App: Review and assign a builder
+  Builder->>App: Quote, or take the assigned job
+  App-->>Person: Done
+```
+
+Correct, Wrong, Needs edit, and Missing evidence on the admin cards go to the learning API. That writes shared lessons. Every bot reads those lessons before its next job, so the Letter Drafter, Escalation Repair, and Data Monitor improve together. A proposal still waits for a person before it changes the map.
+
+```mermaid
+flowchart LR
+  clicks[Correct / Wrong / Needs edit / Missing evidence] --> api[Learning API]
+  api --> lessons[Shared lessons]
+  lessons --> drafter[KS Letter Drafter]
+  lessons --> repair[KS Escalation Repair]
+  lessons --> monitor[KS Data Monitor]
+  drafter --> human[Human approval]
+  repair --> human
+  monitor --> human
+```
+
 ## Run
 
 ```bash
