@@ -28,6 +28,18 @@ window.MapStyle = (function () {
   let pending = null;
   let nodes = [];
   let veil = null;
+  let queuedFit = null;
+
+  function applyFit(box) {
+    if (!map || !box || !box.length) return;
+    if (box.length === 1) {
+      map.flyTo({ center: [box[0].lon, box[0].lat], zoom: 14.2, duration: 800 });
+      return;
+    }
+    const bounds = new maplibregl.LngLatBounds();
+    box.forEach((p) => bounds.extend([p.lon, p.lat]));
+    map.fitBounds(bounds, { padding: 80, maxZoom: 14.5, duration: 800 });
+  }
   let pitching = false;
 
   function styleOrFallback() {
@@ -197,13 +209,14 @@ window.MapStyle = (function () {
       "</svg>";
   }
 
-  function pin(tier, kinds, name, zoom) {
+  function pin(tier, kinds, name, zoom, dim) {
     const el = document.createElement("button");
     el.type = "button";
-    el.className = "kz kz-" + tier;
+    el.className = "kz kz-" + tier + (dim ? " kz-dim" : "");
     const safe = String(name || "School").replace(/[&<>"']/g, "");
     el.title = safe;
-    el.setAttribute("aria-label", safe);
+    el.setAttribute("aria-label", dim ? safe + ", not one of your schools" : safe);
+    if (dim) el.disabled = true;
     const px = Math.round(Math.max(28, Math.min(34, 22 + ((zoom || 12) - 10) * 2)));
     const badge = tier === "severe" && kinds && kinds[0]
       ? '<span class="kz-badge">' + (ICONS[kinds[0]] || "") + "</span>"
@@ -257,8 +270,8 @@ window.MapStyle = (function () {
     const items = pending.list.filter((s) => bounds.contains([s.lon, s.lat]));
     if (!size) {
       items.forEach((s) => {
-        const el = pin(s.tier, s.kinds, s.name, zoom);
-        armMarker(el, s.id);
+        const el = pin(s.tier, s.kinds, s.name, zoom, s.dim);
+        if (!s.dim) armMarker(el, s.id);
         nodes.push(new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([s.lon, s.lat]).addTo(map));
       });
       return;
@@ -276,12 +289,17 @@ window.MapStyle = (function () {
       const tier = severe ? "severe" : yellow ? "yellow" : green ? "green" : "unsure";
       const lon = group.reduce((a, s) => a + s.lon, 0) / group.length;
       const lat = group.reduce((a, s) => a + s.lat, 0) / group.length;
+      const dim = group.every((s) => s.dim);
       let el;
-      if (group.length === 1 && severe) el = pin("severe", group[0].kinds, group[0].name, zoom);
-      else if (group.length === 1) el = pin(group[0].tier, group[0].kinds, group[0].name, zoom);
+      if (group.length === 1 && severe) el = pin("severe", group[0].kinds, group[0].name, zoom, dim);
+      else if (group.length === 1) el = pin(group[0].tier, group[0].kinds, group[0].name, zoom, dim);
       else el = clusterEl(group.length, tier);
-      const target = group.length === 1 ? group[0].id : group.slice().sort((a, b) => (b.tier === "severe") - (a.tier === "severe"))[0].id;
-      if (group.length === 1) armMarker(el, target);
+      if (dim) el.classList.add("kz-dim");
+      const inScope = group.filter((s) => !s.dim);
+      const target = (inScope[0] || group[0]).id;
+      if (dim) {
+        el.disabled = true;
+      } else if (group.length === 1) armMarker(el, target);
       else {
         el.addEventListener("pointerdown", (ev) => ev.stopPropagation());
         el.addEventListener("mousedown", (ev) => ev.stopPropagation());
@@ -314,6 +332,11 @@ window.MapStyle = (function () {
         try { addExtrusion(map); } catch (err) { /* flat style is enough */ }
         addVeil(map);
         render();
+        if (queuedFit && queuedFit.length) {
+          const box = queuedFit;
+          queuedFit = null;
+          applyFit(box);
+        }
       });
       map.on("zoom", syncLook);
       map.on("zoomend", settlePitch);
@@ -322,7 +345,7 @@ window.MapStyle = (function () {
     },
     setSchools: function (list, mode, onSelect) {
       pending = {
-        list: list.map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, tier: s.tier, kinds: s.kinds || [], name: s.name || "" })),
+        list: list.map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, tier: s.tier, kinds: s.kinds || [], name: s.name || "", dim: !!s.dim })),
         mode: mode,
         onSelect: onSelect
       };
@@ -345,6 +368,11 @@ window.MapStyle = (function () {
     ease: function (opts) {
       if (!map) return;
       map.easeTo(Object.assign({ duration: 700 }, opts || {}));
+    },
+    fitSchools: function (points) {
+      const box = points || [];
+      if (!map || !map.isStyleLoaded()) { queuedFit = box; return; }
+      applyFit(box);
     },
     fit: function (region) {
       if (!map) return;

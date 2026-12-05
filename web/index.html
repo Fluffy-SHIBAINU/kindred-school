@@ -76,6 +76,22 @@
       </div>
     </form>
   </dialog>
+  <dialog id="schools-pick">
+    <form method="dialog">
+      <h2 id="schools-title">Which school(s) do your kids go to?</h2>
+      <p class="note" id="schools-note">Search and tap every school that belongs to you. You can change this later.</p>
+      <label class="search">
+        <span class="micro">Search schools</span>
+        <input id="schools-q" type="search" placeholder="Type a school name" autocomplete="off">
+      </label>
+      <div id="schools-picks" class="picks"></div>
+      <div id="schools-hits" class="school-hits"></div>
+      <div class="dialog-actions">
+        <button type="button" class="dark" id="schools-save">Save schools</button>
+        <button type="button" class="light" id="schools-role">Change who I am</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="letter">
     <form method="dialog">
       <header class="dialog-head">

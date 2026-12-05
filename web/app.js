@@ -19,6 +19,8 @@
     letterKind: null,
     childSchool: "",
     mySchool: "",
+    scope: { parent: [], school: [] },
+    scopeDraft: [],
     hidePanel: false,
     banner: ""
   };
@@ -32,7 +34,14 @@
     }
     state.childSchool = localStorage.getItem("hs-child") || "";
     state.mySchool = localStorage.getItem("hs-my-school") || "";
+    const savedScope = JSON.parse(localStorage.getItem("hs-scope") || "null");
+    if (savedScope && typeof savedScope === "object") {
+      state.scope.parent = Array.isArray(savedScope.parent) ? savedScope.parent : [];
+      state.scope.school = Array.isArray(savedScope.school) ? savedScope.school : [];
+    }
   } catch (e) { /* private mode */ }
+  if (!state.scope.parent.length && state.childSchool) state.scope.parent = [state.childSchool];
+  if (!state.scope.school.length && state.mySchool) state.scope.school = [state.mySchool];
 
   let DATA = null;
   let T = null;
@@ -217,9 +226,19 @@
       (cur ? '<p class="note">Marked ' + esc(cur) + ". Saved.</p>" : "");
   }
 
+  function scopeIds() {
+    if (state.mode === "admin") return null;
+    if (state.mode === "builder") {
+      const ids = builderJobs().map((job) => job.schoolId).filter(Boolean);
+      return ids.length ? ids : null;
+    }
+    const saved = (state.scope && state.scope[state.mode]) || [];
+    return saved.length ? saved : null;
+  }
   function drawMarkers() {
     const list = schools().filter(visible);
     const counts = { green: 0, yellow: 0, severe: 0 };
+    const scope = scopeIds();
     const placed = [];
     list.forEach((s) => {
       if (typeof s.lat !== "number") return;
@@ -227,7 +246,7 @@
       counts[t.tier] += 1;
       const real = t.heatSevere || t.heatWatch || t.airSevere || t.airWatch || t.asthmaSevere || t.asthmaWatch || t.waterSevere || (s.water && s.water.state === "issue");
       const tier = !real && (!s.air && !s.heat || t.data) ? "unsure" : t.tier;
-      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: tier, kinds: t.severeKinds, name: s.name });
+      placed.push({ id: s.id, lat: s.lat, lon: s.lon, tier: tier, kinds: t.severeKinds, name: s.name, dim: !!(scope && scope.indexOf(s.id) < 0) });
     });
     MapStyle.setSchools(placed, state.mode, open);
     document.getElementById("count").textContent = list.length + " schools · " + counts.green + " green · " + counts.yellow + " watch · " + counts.severe + " severe";
@@ -817,7 +836,7 @@
       ? requests.slice(0, 5).map((item) => "<p><strong>" + esc(item.schoolName) + "</strong><br>" + esc(item.statusLine) + "</p>").join("")
       : "<p>No open request yet.</p>";
     return panelShell(
-      "Admin",
+      "District Admin",
       "Citywide",
       requests.length ? "Open requests are waiting" : "Nothing is waiting on you",
       focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first.",
@@ -905,8 +924,12 @@
     });
     const chip = document.getElementById("role-chip");
     if (chip) {
-      const name = { parent: "Parent", school: "School", builder: "Builder", admin: "Admin" }[state.mode] || "Parent";
-      chip.textContent = "Viewing as " + name + " · change";
+      const name = { parent: "Parent", school: "School Admin", builder: "Builder", admin: "District Admin" }[state.mode] || "Parent";
+      const mine = scopeIds();
+      const extra = mine && (state.mode === "parent" || state.mode === "school")
+        ? " · " + mine.length + (mine.length === 1 ? " school" : " schools")
+        : "";
+      chip.textContent = "Viewing as " + name + extra + " · change";
     }
     const learned = document.getElementById("learned");
     if (learned) learned.hidden = true;
@@ -977,6 +1000,63 @@
     if (dlg && dlg.open) dlg.close();
     paintChrome();
     redraw();
+    if ((mode === "parent" || mode === "school") && !(scopeIds() || []).length) openSchools();
+    else fitScope();
+  }
+  function scopePoints() {
+    const ids = scopeIds() || [];
+    return ids.map(byId).filter((s) => s && typeof s.lat === "number").map((s) => ({ lon: s.lon, lat: s.lat }));
+  }
+  function fitScope() {
+    const points = scopePoints();
+    if (points.length && window.MapStyle && MapStyle.fitSchools) MapStyle.fitSchools(points);
+  }
+  function openSchools() {
+    const dlg = document.getElementById("schools-pick");
+    if (!dlg || state.mode === "admin" || state.mode === "builder") return;
+    state.scopeDraft = ((state.scope && state.scope[state.mode]) || []).slice();
+    const title = document.getElementById("schools-title");
+    if (title) title.textContent = state.mode === "school" ? "Which school(s) do you manage?" : "Which school(s) do your kids go to?";
+    const box = document.getElementById("schools-q");
+    if (box) box.value = "";
+    renderSchoolPicker("");
+    if (!dlg.open) dlg.showModal();
+  }
+  function renderSchoolPicker(query) {
+    const picks = document.getElementById("schools-picks");
+    const hits = document.getElementById("schools-hits");
+    if (!picks || !hits) return;
+    const chosen = state.scopeDraft || [];
+    picks.innerHTML = chosen.map((id) => {
+      const s = byId(id);
+      return '<button type="button" data-unpick="' + esc(id) + '">' + esc(s ? s.name : id) + " ×</button>";
+    }).join("") || '<p class="note">None picked yet.</p>';
+    const q = (query || "").trim().toLowerCase();
+    const rows = schools().filter((s) => !q || (s.name || "").toLowerCase().includes(q)).slice(0, 8);
+    hits.innerHTML = rows.map((s) => {
+      const on = chosen.indexOf(s.id) >= 0;
+      return '<button type="button" data-pick-school="' + esc(s.id) + '" aria-pressed="' + on + '">' + esc(s.name) + (on ? " · picked" : "") + "</button>";
+    }).join("") || '<p class="note">No school with that name.</p>';
+  }
+  function saveSchools() {
+    const mode = state.mode === "school" ? "school" : "parent";
+    const ids = (state.scopeDraft || []).filter((id) => byId(id));
+    if (!ids.length) return;
+    state.scope[mode] = ids;
+    try { localStorage.setItem("hs-scope", JSON.stringify(state.scope)); } catch (e) { /* private mode */ }
+    if (mode === "parent") {
+      state.childSchool = ids[0];
+      try { localStorage.setItem("hs-child", ids[0]); } catch (e) { /* private mode */ }
+    } else {
+      state.mySchool = ids[0];
+      try { localStorage.setItem("hs-my-school", ids[0]); } catch (e) { /* private mode */ }
+    }
+    state.selected = ids[0];
+    state.hidePanel = false;
+    const dlg = document.getElementById("schools-pick");
+    if (dlg && dlg.open) dlg.close();
+    redraw();
+    fitScope();
   }
   const whoDlg = document.getElementById("who");
   if (whoDlg) {
@@ -1000,7 +1080,30 @@
       return;
     }
     if (t.id === "role-chip") {
+      if (state.mode === "parent" || state.mode === "school") openSchools();
+      else openWho();
+      return;
+    }
+    if (t.id === "schools-save") {
+      saveSchools();
+      return;
+    }
+    if (t.id === "schools-role") {
+      const dlg = document.getElementById("schools-pick");
+      if (dlg && dlg.open) dlg.close();
       openWho();
+      return;
+    }
+    if (t.dataset.unpick) {
+      state.scopeDraft = (state.scopeDraft || []).filter((id) => id !== t.dataset.unpick);
+      renderSchoolPicker((document.getElementById("schools-q") || {}).value || "");
+      return;
+    }
+    if (t.dataset.pickSchool) {
+      const id = t.dataset.pickSchool;
+      const cur = state.scopeDraft || [];
+      state.scopeDraft = cur.indexOf(id) >= 0 ? cur.filter((item) => item !== id) : cur.concat([id]);
+      renderSchoolPicker((document.getElementById("schools-q") || {}).value || "");
       return;
     }
     if (t.dataset.pick) {
@@ -1159,11 +1262,16 @@
   });
 
   const q = document.getElementById("q");
+  const schoolSearch = document.getElementById("schools-q");
+  if (schoolSearch) {
+    schoolSearch.addEventListener("input", () => renderSchoolPicker(schoolSearch.value));
+  }
   q.addEventListener("input", () => {
     state.query = q.value.trim().toLowerCase();
     let box = document.getElementById("hits");
     if (!state.query) { if (box) box.remove(); return; }
-    const hits = schools().filter((s) => (s.name || "").toLowerCase().includes(state.query)).slice(0, 8);
+    const scope = scopeIds();
+    const hits = schools().filter((s) => (!scope || scope.indexOf(s.id) >= 0) && (s.name || "").toLowerCase().includes(state.query)).slice(0, 8);
     if (!box) {
       box = document.createElement("div");
       box.id = "hits";
@@ -1364,14 +1472,6 @@
     T = pair[1];
     LIFE = pair[2] || LIFE;
     REPAIRS = (pair[3] && pair[3].requests) || [];
-    if (!state.childSchool && LIFE.demoSchoolId) {
-      state.childSchool = LIFE.demoSchoolId;
-      try { localStorage.setItem("hs-child", state.childSchool); } catch (e) { /* private mode */ }
-    }
-    if (!state.mySchool && LIFE.demoSchoolId) {
-      state.mySchool = LIFE.demoSchoolId;
-      try { localStorage.setItem("hs-my-school", state.mySchool); } catch (e) { /* private mode */ }
-    }
     const asked = new URLSearchParams(location.search).get("role");
     if (asked === "parent" || asked === "school" || asked === "builder" || asked === "admin") {
       state.mode = asked;
@@ -1381,6 +1481,8 @@
     bootMap();
     loadLearned();
     if (!hadSavedRole) openWho();
+    else if ((state.mode === "parent" || state.mode === "school") && !(scopeIds() || []).length) openSchools();
+    else fitScope();
     window.HSAPP = { open: open, state: state, tierOf: tierOf, schools: schools };
   }).catch(() => {
     document.getElementById("count").textContent = "The school file did not load.";
