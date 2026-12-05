@@ -154,16 +154,17 @@ window.MapStyle = (function () {
   }
 
   function syncLook() {
-    if (!map) return;
-    const amount = ghibliAmount(map.getZoom());
-    if (veil) veil.style.opacity = String(amount);
-    if (pitching) return;
-    const want = Math.round(50 * (1 - amount));
-    if (Math.abs(map.getPitch() - want) > 1.5) {
-      pitching = true;
-      map.setPitch(want);
-      pitching = false;
-    }
+    if (!map || !veil) return;
+    veil.style.opacity = String(ghibliAmount(map.getZoom()));
+  }
+
+  function settlePitch() {
+    if (!map || pitching) return;
+    const want = Math.round(50 * (1 - ghibliAmount(map.getZoom())));
+    if (Math.abs(map.getPitch() - want) < 4) return;
+    pitching = true;
+    map.easeTo({ pitch: want, duration: 280 });
+    map.once("moveend", () => { pitching = false; });
   }
 
   function addExtrusion(m) {
@@ -278,6 +279,7 @@ window.MapStyle = (function () {
         render();
       });
       map.on("zoom", syncLook);
+      map.on("zoomend", settlePitch);
       map.on("moveend", render);
       return map;
     },
@@ -292,6 +294,20 @@ window.MapStyle = (function () {
     flyTo: function (lat, lon) {
       if (!map) return;
       map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 15.5), pitch: 52, duration: 700 });
+    },
+    inspect: function () {
+      if (!map) return {};
+      const ids = ["road-minor", "road-major", "road-service", "water", "background", "toytown-base-buildings", "ghibli-water-deep"];
+      const paint = {};
+      ids.forEach((id) => {
+        if (!map.getLayer(id)) { paint[id] = "missing"; return; }
+        paint[id] = map.getPaintProperty(id, "line-opacity") || map.getPaintProperty(id, "fill-opacity") || map.getPaintProperty(id, "background-color") || "set";
+      });
+      return { zoom: map.getZoom(), pitch: map.getPitch(), paint: paint };
+    },
+    ease: function (opts) {
+      if (!map) return;
+      map.easeTo(Object.assign({ duration: 700 }, opts || {}));
     },
     fit: function (region) {
       if (!map) return;
