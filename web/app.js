@@ -34,6 +34,7 @@
   let T = null;
   let LIFE = { demoSchoolId: "", builderName: "Rivera HVAC", issues: [] };
   let LEARN = [];
+  let REPAIRS = [];
   let map, cluster;
 
   function esc(v) {
@@ -383,6 +384,9 @@
       (b.issue ? ' data-issue="' + esc(b.issue) + '"' : "") +
       (b.learn ? ' data-learn="' + esc(b.learn) + '"' : "") +
       (b.topic ? ' data-topic="' + esc(b.topic) + '"' : "") +
+      (b.school ? ' data-school="' + esc(b.school) + '"' : "") +
+      (b.request ? ' data-request="' + esc(b.request) + '"' : "") +
+      (b.index != null ? ' data-index="' + esc(b.index) + '"' : "") +
       ">" + esc(b.label) + "</button>"
     ).join("") + "</div>";
   }
@@ -554,12 +558,63 @@
       : "";
     return panelShell("Parent", s.name, "", "", saved + draftHtml + pack.cards + quiet);
   }
+  function repairsFor(schoolId) {
+    return (REPAIRS || []).filter((item) => item.school_code === schoolId);
+  }
+  function amberIssues(s) {
+    if (!s) return [];
+    const tone = tierOf(s);
+    const rows = [];
+    if (tone.heatSevere) rows.push("Too hot in class today");
+    else if (tone.heatWatch) rows.push("Classrooms are getting hot");
+    if (tone.airSevere) rows.push("Classroom air needs action");
+    else if (tone.airWatch) rows.push("Classroom air needs a look");
+    if (tone.waterSevere || (s.water && s.water.state === "issue")) rows.push("A fountain needs a repair");
+    if (tone.asthmaSevere) rows.push("Asthma is high and the building is stressed");
+    return rows;
+  }
+  function routerCard(req) {
+    if (!req) return "";
+    if (req.status === "researching" || !(req.builders || []).length) {
+      return '<article class="router"><p>Kindred router is researching builders…</p><p class="note">' + esc(req.issue) + "</p></article>";
+    }
+    const cards = (req.builders || []).map((builder, index) => {
+      if (builder.status === "skipped") return "";
+      const editing = state.routerEdit === req.id + ":" + index;
+      const letter = builder.letter || {};
+      const letterHtml = editing
+        ? '<label class="note">Letter<textarea id="router-letter">' + esc(letter.body || "") + "</textarea></label>"
+        : '<details class="evidence"><summary>Quote request</summary><p>' + esc(letter.subject || "") + "</p><p class=\"draft\">" + esc(letter.body || "") + "</p></details>";
+      const sent = builder.status === "sent" ? '<p class="note">Sent.</p>' : "";
+      const actions = builder.status === "sent" ? "" : pilotButtons([
+        { act: "router-edit", request: req.id, index: index, label: "Edit" },
+        { act: "router-send", request: req.id, index: index, label: "Approve & send", suggest: true },
+        { act: "router-skip", request: req.id, index: index, label: "Skip" }
+      ]);
+      return '<article class="router"><p><strong>' + esc(builder.name) + "</strong></p><p>" + esc(builder.why || "") + "</p>" +
+        (builder.source_url ? '<p><a href="' + esc(builder.source_url) + '" target="_blank" rel="noopener">Source</a></p>' : "") +
+        letterHtml + sent + actions + "</article>";
+    }).join("");
+    return '<p class="note">Researched by Grok Bot · Kindred router</p>' + cards;
+  }
+  function routerBlock(s) {
+    if (!s) return "";
+    const mine = repairsFor(s.id);
+    const openIssue = {};
+    mine.forEach((item) => {
+      if (item.status !== "sent") openIssue[item.issue] = true;
+    });
+    const buttons = amberIssues(s).filter((issue) => !openIssue[issue]).map((issue) =>
+      pilotButtons([{ act: "router", school: s.id, topic: issue, label: "Send repair request", suggest: true }])
+    ).join("");
+    return buttons + mine.map(routerCard).join("");
+  }
   function schoolButtons(issue) {
     if (issue.suggested === "approve" && (issue.draftAction === "repair" || issue.draftAction === "fixed" || issue.draftAction === "tell")) {
       return approveCard(issue);
     }
     return pilotButtons([
-      { act: "repair", issue: issue.id, label: "Send repair request", suggest: issue.suggested === "repair" },
+      { act: "router", school: issue.schoolId, topic: issue.title, label: "Send repair request", suggest: issue.suggested === "repair" },
       { act: "tell", issue: issue.id, label: "Tell parents", suggest: issue.suggested === "tell" },
       { act: "fixed", issue: issue.id, label: "Mark fixed", suggest: issue.suggested === "fixed" }
     ]);
@@ -581,7 +636,7 @@
       s.name,
       issue && issue.suggested === "approve" ? "Ready for you" : (issue ? issue.statusLine : sensor.label),
       issue ? issue.title : sensor.why,
-      save + list + (issue ? schoolButtons(issue) : "<p>No open repair at this school.</p>") + evidenceBlock(s)
+      save + list + routerBlock(s) + (issue ? schoolButtons(issue) : "<p>No open repair at this school.</p>") + evidenceBlock(s)
     );
   }
   function adminButtons(issue) {
@@ -624,7 +679,7 @@
       "Citywide",
       requests.length ? "Open requests are waiting" : "Nothing is waiting on you",
       focus ? focus.schoolName + ". " + focus.statusLine : "The schools below are the ones to look at first.",
-      adminButtons(focus) + learnedBlock() +
+      adminButtons(focus) + learnedBlock() + routerBlock(byId((focus && focus.schoolId) || state.selected)) +
       '<div class="block"><h3>Top 10 riskiest schools</h3>' + list + "</div>" +
       '<div class="block"><h3>Oldest open requests</h3>' + reqs + "</div>" +
       evidenceBlock(focus && byId(focus.schoolId))
@@ -918,6 +973,49 @@
       return Promise.reject(new Error(msg));
     }));
   }
+  function refreshRepairs() {
+    return fetch("/api/repair-requests").then((r) => r.ok ? r.json() : { requests: [] }).then((data) => {
+      REPAIRS = data.requests || [];
+      redraw();
+      if (REPAIRS.some((item) => item.status === "researching")) {
+        clearTimeout(state.routerTimer);
+        state.routerTimer = setTimeout(refreshRepairs, 4000);
+      }
+    }).catch(() => {});
+  }
+  function onRouter(t) {
+    const act = t.dataset.act;
+    if (act === "router-edit") {
+      state.routerEdit = t.dataset.request + ":" + t.dataset.index;
+      renderPanel();
+      return;
+    }
+    if (act === "router-skip") {
+      api("/api/repair-requests/" + t.dataset.request + "/builders/" + t.dataset.index + "/skip", {}).then(() => refreshRepairs());
+      return;
+    }
+    if (act === "router-send") {
+      const box = document.getElementById("router-letter");
+      const letter = box ? { body: box.value } : null;
+      api("/api/repair-requests/" + t.dataset.request + "/builders/" + t.dataset.index + "/send", { letter: letter }).then((res) => {
+        state.routerEdit = "";
+        if (res.mailto) window.location.href = res.mailto;
+        log("Repair request sent. Your mail app has the letter.");
+        return refreshRepairs().then(refreshLife);
+      }).catch((err) => { state.banner = err.message; renderPanel(); });
+      return;
+    }
+    const schoolId = t.dataset.school || state.selected || state.mySchool || LIFE.demoSchoolId;
+    const school = byId(schoolId);
+    api("/api/repair-requests", {
+      school_code: schoolId,
+      issue: t.dataset.topic || "Repair",
+      evidence: school ? (school.name + ". " + plainStatus(school).why) : ""
+    }).then(() => {
+      log("Kindred router is researching builders.");
+      return refreshRepairs();
+    }).catch((err) => { state.banner = err.message; renderPanel(); });
+  }
   function refreshLife() {
     return fetch("/api/lifecycle").then((r) => r.json()).then((data) => {
       LIFE = data;
@@ -980,6 +1078,10 @@
       redraw();
       return;
     }
+    if (act === "router" || act === "router-edit" || act === "router-send" || act === "router-skip") {
+      onRouter(t);
+      return;
+    }
     if (act === "alert" || act === "ask" || act === "write" || act === "fix" || act === "records" || act === "committee" || act === "approve-draft") {
       parentAct(act, t.dataset.topic || "");
       return;
@@ -1038,11 +1140,13 @@
   Promise.all([
     fetch("/api/schools").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("schools.json").then((r) => r.json())),
     fetch("/api/thresholds").then((r) => r.ok ? r.json() : Promise.reject()).catch(() => fetch("thresholds.json").then((r) => r.json())),
-    fetch("/api/lifecycle").then((r) => r.ok ? r.json() : { issues: [], demoSchoolId: "" }).catch(() => ({ issues: [], demoSchoolId: "" }))
+    fetch("/api/lifecycle").then((r) => r.ok ? r.json() : { issues: [], demoSchoolId: "" }).catch(() => ({ issues: [], demoSchoolId: "" })),
+    fetch("/api/repair-requests").then((r) => r.ok ? r.json() : { requests: [] }).catch(() => ({ requests: [] }))
   ]).then((pair) => {
     DATA = pair[0];
     T = pair[1];
     LIFE = pair[2] || LIFE;
+    REPAIRS = (pair[3] && pair[3].requests) || [];
     if (!state.childSchool && LIFE.demoSchoolId) {
       state.childSchool = LIFE.demoSchoolId;
       try { localStorage.setItem("hs-child", state.childSchool); } catch (e) { /* private mode */ }

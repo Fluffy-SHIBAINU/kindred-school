@@ -7,6 +7,7 @@ import os
 import sqlite3
 import statistics
 import threading
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -87,6 +88,11 @@ def init_db():
               ts TEXT, school_id TEXT, title TEXT, detail TEXT,
               status TEXT, builder TEXT, photo TEXT,
               draft_action TEXT, draft_body TEXT, urgency INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS repair_requests (
+              id INTEGER PRIMARY KEY,
+              ts TEXT, school_code TEXT, issue TEXT, evidence TEXT,
+              status TEXT, builders TEXT, researched_by TEXT
             );
             """
         )
@@ -734,6 +740,7 @@ def startup():
     init_db()
     load_catalog()
     seed_issue()
+    seed_repair_request()
     audit("monitor", "startup", f"Catalog loaded from {CATALOG.get('source')}.")
 
 
@@ -1296,6 +1303,295 @@ def lifecycle_approve(issue_id: int):
     school = find_school(row["school_id"])
     audit("human", "approve", f"{row['status']} #{issue_id} {(school or {}).get('name', '')}".strip())
     return public_issue(row)
+
+
+SEED_BUILDERS = DATA / "seed_builders.json"
+
+
+class RepairIn(BaseModel):
+    school_code: str
+    issue: str
+    evidence: str | None = None
+
+
+class BuilderLetter(BaseModel):
+    to: str | None = ""
+    subject: str | None = ""
+    body: str | None = ""
+
+
+class RouterBuilder(BaseModel):
+    name: str
+    trade: str | None = ""
+    why: str | None = ""
+    website: str | None = ""
+    phone: str | None = ""
+    email: str | None = ""
+    source_url: str | None = ""
+    letter: BuilderLetter | None = None
+
+
+class BuildersIn(BaseModel):
+    builders: list[RouterBuilder]
+    researched_by: str | None = ""
+
+
+class SendLetter(BaseModel):
+    letter: BuilderLetter | None = None
+
+
+def clean_builder(item, status="ready"):
+    letter = item.letter if hasattr(item, "letter") else None
+    if isinstance(item, dict):
+        raw = item.get("letter") or {}
+        letter_out = {"to": raw.get("to") or "", "subject": raw.get("subject") or "", "body": raw.get("body") or ""}
+        name = item.get("name") or ""
+        return {
+            "name": name,
+            "trade": item.get("trade") or "",
+            "why": item.get("why") or "",
+            "website": item.get("website") or "",
+            "phone": item.get("phone") or "",
+            "email": item.get("email") or "",
+            "source_url": item.get("source_url") or "",
+            "letter": letter_out,
+            "status": item.get("status") or status,
+        }
+    packed = letter or BuilderLetter()
+    return {
+        "name": item.name.strip(),
+        "trade": (item.trade or "").strip(),
+        "why": (item.why or "").strip(),
+        "website": (item.website or "").strip(),
+        "phone": (item.phone or "").strip(),
+        "email": (item.email or "").strip(),
+        "source_url": (item.source_url or "").strip(),
+        "letter": {"to": packed.to or "", "subject": packed.subject or "", "body": packed.body or ""},
+        "status": status,
+    }
+
+
+def read_seed_builders():
+    if not SEED_BUILDERS.exists():
+        return None
+    try:
+        data = json.loads(SEED_BUILDERS.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    if isinstance(data, dict):
+        builders = data.get("builders") or []
+        school_code = data.get("school_code") or ""
+        researched_by = data.get("researched_by") or ""
+    elif isinstance(data, list):
+        builders = data
+        school_code = ""
+        researched_by = ""
+    else:
+        return None
+    cleaned = []
+    for item in builders:
+        if isinstance(item, dict) and (item.get("name") or "").strip():
+            cleaned.append(clean_builder(item))
+    if not cleaned:
+        return None
+    return {"school_code": school_code, "builders": cleaned[:3], "researched_by": researched_by}
+
+
+def public_repair(row):
+    try:
+        builders = json.loads(row["builders"] or "[]")
+    except json.JSONDecodeError:
+        builders = []
+    school = find_school(row["school_code"])
+    return {
+        "id": row["id"],
+        "ts": row["ts"],
+        "school_code": row["school_code"],
+        "school_name": (school or {}).get("name") or "",
+        "issue": row["issue"],
+        "evidence": row["evidence"] or "",
+        "status": row["status"],
+        "builders": builders,
+        "researched_by": row["researched_by"] or "",
+    }
+
+
+def repair_webhook(body):
+    post_bot_webhook({
+        "event": "repair_request",
+        "id": body["id"],
+        "ts": body["ts"],
+        "school_code": body["school_code"],
+        "school_name": body["school_name"],
+        "issue": body["issue"],
+        "evidence": body["evidence"],
+        "status": body["status"],
+    })
+
+
+def insert_repair(school_code, issue, evidence, builders=None, researched_by="", status="researching"):
+    stored = json.dumps(builders or [])
+    with db() as conn:
+        cur = conn.execute(
+            """INSERT INTO repair_requests
+               (ts, school_code, issue, evidence, status, builders, researched_by)
+               VALUES (?,?,?,?,?,?,?)""",
+            (iso_now(), school_code, issue, evidence or "", status, stored, researched_by),
+        )
+        row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (cur.lastrowid,)).fetchone()
+    return public_repair(row)
+
+
+def seed_repair_request():
+    seed = read_seed_builders()
+    if not seed:
+        return
+    code = seed["school_code"] or "BPS-107"
+    with db() as conn:
+        existing = conn.execute(
+            "SELECT id FROM repair_requests WHERE school_code=? AND status!='sent' LIMIT 1",
+            (code,),
+        ).fetchone()
+    if existing:
+        return
+    school = find_school(code)
+    issue = "A room was too hot, and asthma is high" if not school else issue_title(tier_of(school))
+    body = insert_repair(code, issue, evidence(school) if school else "", seed["builders"], seed["researched_by"], "builders_ready")
+    audit("monitor", "seed-builders", f"Loaded {len(seed['builders'])} builders for {code}.")
+    return body
+
+
+def mark_lifecycle_requested(school_code):
+    with db() as conn:
+        row = conn.execute(
+            "SELECT id FROM issues WHERE school_id=? AND status='open' ORDER BY id LIMIT 1",
+            (school_code,),
+        ).fetchone()
+        if not row:
+            return
+        conn.execute("UPDATE issues SET status='repair_requested' WHERE id=?", (row["id"],))
+
+
+@app.post("/api/repair-requests")
+def create_repair_request(body: RepairIn):
+    code = " ".join((body.school_code or "").split())
+    issue = " ".join((body.issue or "").split())
+    if not code:
+        raise HTTPException(400, "school_code is required")
+    if not issue:
+        raise HTTPException(400, "issue is required")
+    evidence_text = (body.evidence or "").strip()
+    seed = read_seed_builders()
+    use_seed = seed and (not seed["school_code"] or seed["school_code"] == code)
+    if use_seed:
+        saved = insert_repair(code, issue, evidence_text, seed["builders"], seed["researched_by"], "builders_ready")
+    else:
+        saved = insert_repair(code, issue, evidence_text)
+    audit("repair", "researching", f"#{saved['id']} {code} {issue}")
+    repair_webhook(saved)
+    return saved
+
+
+@app.get("/api/repair-requests")
+def list_repair_requests():
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM repair_requests ORDER BY id DESC").fetchall()
+    return {"requests": [public_repair(row) for row in rows]}
+
+
+@app.get("/api/repair-requests/{request_id}")
+def get_repair_request(request_id: int):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "No repair request")
+    return public_repair(row)
+
+
+@app.post("/api/bot/repair-requests/{request_id}/builders")
+def bot_repair_builders(request_id: int, body: BuildersIn, authorization: str | None = Header(default=None)):
+    require_bot(authorization)
+    if not body.builders:
+        raise HTTPException(400, "builders is required")
+    if len(body.builders) > 3:
+        raise HTTPException(400, "Send at most 3 builders")
+    cleaned = []
+    for item in body.builders:
+        if not item.name.strip():
+            raise HTTPException(400, "Each builder needs a name")
+        cleaned.append(clean_builder(item))
+    with db() as conn:
+        row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No repair request")
+        conn.execute(
+            "UPDATE repair_requests SET status='builders_ready', builders=?, researched_by=? WHERE id=?",
+            (json.dumps(cleaned), (body.researched_by or "").strip(), request_id),
+        )
+        row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
+    saved = public_repair(row)
+    audit("grok-bot", "builders", f"#{request_id} {len(cleaned)} builders")
+    return saved
+
+
+def load_repair(request_id):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM repair_requests WHERE id=?", (request_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "No repair request")
+    return row
+
+
+@app.post("/api/repair-requests/{request_id}/builders/{index}/send")
+def send_repair_builder(request_id: int, index: int, body: SendLetter | None = None):
+    row = load_repair(request_id)
+    builders = json.loads(row["builders"] or "[]")
+    if index < 0 or index >= len(builders):
+        raise HTTPException(404, "No builder")
+    chosen = builders[index]
+    if body and body.letter:
+        letter = chosen.get("letter") or {}
+        if body.letter.to is not None:
+            letter["to"] = body.letter.to
+        if body.letter.subject is not None:
+            letter["subject"] = body.letter.subject
+        if body.letter.body is not None:
+            letter["body"] = body.letter.body
+        chosen["letter"] = letter
+    chosen["status"] = "sent"
+    builders[index] = chosen
+    with db() as conn:
+        conn.execute(
+            "UPDATE repair_requests SET status='sent', builders=? WHERE id=?",
+            (json.dumps(builders), request_id),
+        )
+    mark_lifecycle_requested(row["school_code"])
+    school = find_school(row["school_code"])
+    audit("human", "approve", f"Sent repair request #{request_id} to {chosen.get('name')} for {(school or {}).get('name', row['school_code'])}.")
+    letter = chosen.get("letter") or {}
+    addr = chosen.get("email") or ""
+    if not addr and "@" in (letter.get("to") or ""):
+        addr = letter.get("to")
+    mailto = "mailto:" + urllib.parse.quote(addr, safe="@") + "?subject=" + urllib.parse.quote(letter.get("subject") or "") + "&body=" + urllib.parse.quote(letter.get("body") or "")
+    saved = get_repair_request(request_id)
+    saved["mailto"] = mailto
+    return saved
+
+
+@app.post("/api/repair-requests/{request_id}/builders/{index}/skip")
+def skip_repair_builder(request_id: int, index: int):
+    row = load_repair(request_id)
+    builders = json.loads(row["builders"] or "[]")
+    if index < 0 or index >= len(builders):
+        raise HTTPException(404, "No builder")
+    builders[index]["status"] = "skipped"
+    with db() as conn:
+        conn.execute(
+            "UPDATE repair_requests SET builders=? WHERE id=?",
+            (json.dumps(builders), request_id),
+        )
+    audit("human", "skip", f"Skipped builder {builders[index].get('name')} on repair request #{request_id}.")
+    return get_repair_request(request_id)
 
 
 @app.get("/api/audit")

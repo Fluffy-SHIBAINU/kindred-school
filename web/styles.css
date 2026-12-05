@@ -219,6 +219,8 @@ button { cursor: pointer; }
 .verdict.bad .verdict-line { color: #8a4038; }
 .meter { position: relative; height: 10px; margin: 10px 0 4px; border-radius: 99px; background: linear-gradient(90deg, #3DDC97 0 33%, #FFD23F 33% 66%, #FF8B7B 66% 100%); }
 .meter i { position: absolute; top: -4px; width: 4px; height: 18px; background: #111; border-radius: 2px; }
+.router { border-top: 1px solid var(--line); padding: 10px 0; }
+.router textarea { width: 100%; min-height: 90px; margin-top: 6px; font: inherit; }
 .close {
   float: right;
   border-radius: 999px;
