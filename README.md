@@ -15,7 +15,7 @@ python server.py
 
 Open http://127.0.0.1:8000
 
-`PORT` changes the port. `XAI_API_KEY` turns on Grok for the draft wording (`XAI_MODEL` defaults to `grok-4`). With no key, the same buttons use a fixed template, so the demo still runs.
+`PORT` changes the port. `XAI_API_KEY` turns on SpaceXAI Grok Bot for the draft wording (`XAI_MODEL` defaults to `grok-4`). With no key, the same buttons use a fixed template, so the demo still runs.
 
 ## Data
 
@@ -45,16 +45,16 @@ flowchart LR
 
 Approve writes a row in `data/healthy.sqlite` and marks the draft sent. Email and text are not sent. A child’s asthma note stays in the browser.
 
-With no Grok Bot configured, the site still learns on its own. Mark heat or air **Wrong** twice and it proposes a looser line. Two **Needs edit** marks propose a new closing sentence. The proposal sits in **What the bots learned** until a person approves it. Approval rewrites `thresholds.json` and the map is scored again. Reject leaves the lines alone.
+With no SpaceXAI Grok Bot configured, the site still learns on its own. Mark heat or air **Wrong** twice and it proposes a looser line. Two **Needs edit** marks propose a new closing sentence. The proposal sits in **Kindred AI School bots** until a person approves it. Approval rewrites `thresholds.json` and the map is scored again. Reject leaves the lines alone.
 
-## Grok Bot learning loop
+## SpaceXAI Grok Bot learning loop
 
-Feedback goes to an external Grok Bot. The bot proposes a change. A person approves it, and the map is scored again. The in-app learner above is only the fallback, used when `BOT_TOKEN` is not set. When the token is set, **What the bots learned** shows Grok Bot proposals first.
+Feedback goes to an external SpaceXAI Grok Bot. The bot proposes a change. A person approves it, and the map is scored again. The in-app learner above is only the fallback, used when `BOT_TOKEN` is not set. When the token is set, **Kindred AI School bots** shows SpaceXAI Grok Bot proposals first.
 
 ```mermaid
 flowchart LR
   site[Site] --> webhook[Webhook]
-  webhook --> grok[Grok Bot]
+  webhook --> grok[SpaceXAI Grok Bot]
   grok --> proposal[Proposal API]
   proposal --> human[Human approve]
   human --> rescore[Rescoring]
@@ -62,7 +62,7 @@ flowchart LR
 
 Each Correct, Wrong, Needs edit, or Missing evidence mark is saved, then posted in the background to `BOT_WEBHOOK_URL` when that variable is set. The request sends the header `X-Bot-Secret` with the value of `BOT_WEBHOOK_SECRET`, waits at most 5 seconds, and a failure is only written to the log. The bot can also poll `GET /api/bot/feedback?since=<iso>`.
 
-The bot sends a proposal to `POST /api/bot/proposals`. Both of those routes require `Authorization: Bearer` and `BOT_TOKEN`. A missing or wrong token is 401. The proposal lands in the same list as the fallback learner, labeled **Proposed by Grok Bot** plus the bot's name, with the reason underneath. Approve writes `thresholds.json` and scores the map again. Reject does not.
+SpaceXAI Grok Bot sends a proposal to `POST /api/bot/proposals`. Both of those routes require `Authorization: Bearer` and `BOT_TOKEN`. A missing or wrong token is 401. The proposal lands in the same list as the fallback learner, labeled **Proposed by SpaceXAI Grok Bot** plus the bot's name, with the reason underneath. Approve writes `thresholds.json` and scores the map again. Reject does not.
 
 `BOT_WEBHOOK_URL` is the bot's inbound hook. `BOT_WEBHOOK_SECRET` is the shared secret on that hook. `BOT_TOKEN` is the bearer token the bot uses to call this site, and the switch that turns the fallback learner off.
 
@@ -70,4 +70,4 @@ The bot sends a proposal to `POST /api/bot/proposals`. Both of those routes requ
 
 Real: TerraBase readings, the asthma file, the water numbers that were transcribed, the 2015 ratings, and the audit log of what a person approved.
 
-Simulated: sending the email or the letter, facilities actually receiving the repair request, boiler ratings and work-order history, and any sentence Grok writes when `XAI_API_KEY` is set. The numbers inside those sentences still come from the evidence above.
+Simulated: sending the email or the letter, facilities actually receiving the repair request, boiler ratings and work-order history, and any sentence SpaceXAI Grok Bot writes when `XAI_API_KEY` is set. The numbers inside those sentences still come from the evidence above.

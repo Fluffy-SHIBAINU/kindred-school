@@ -565,12 +565,12 @@ def post_bot_webhook(payload):
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
-                log.warning("Grok Bot webhook status %s", resp.status)
+                log.warning("Kindred webhook status %s", resp.status)
                 resp.read()
         except urllib.error.HTTPError as exc:
-            log.warning("Grok Bot webhook status %s", exc.code)
+            log.warning("Kindred webhook status %s", exc.code)
         except Exception as exc:
-            log.warning("Grok Bot webhook failed: %s", exc)
+            log.warning("Kindred webhook failed: %s", exc)
 
     threading.Thread(target=send, daemon=True).start()
 
@@ -717,7 +717,7 @@ def present_proposal(row):
     summary = row["summary"] or ""
     detail = ""
     if source == "bot":
-        summary = f"Proposed by Grok Bot {bot_name}".strip()
+        summary = f"Proposed by SpaceXAI Grok Bot {bot_name}".strip()
         detail = describe_change(change or {})
     return {
         "id": row["id"],
@@ -1026,7 +1026,7 @@ def bot_propose(body: BotProposalIn, authorization: str | None = Header(default=
     change = normalize_change(body.change)
     before = json.loads(json.dumps(THRESH))
     after = apply_change(json.loads(json.dumps(before)), change)
-    summary = f"Proposed by Grok Bot {name}"
+    summary = f"Proposed by SpaceXAI Grok Bot {name}"
     path = "wording.headsUp" if "wording" in change else change["path"]
     detail = describe_change(change)
     with db() as conn:
