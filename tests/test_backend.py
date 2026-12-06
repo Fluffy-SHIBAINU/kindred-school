@@ -1,5 +1,8 @@
 import json
 import os
+import pathlib
+import re
+import subprocess
 import tempfile
 
 os.environ.pop("DATABASE_URL", None)
@@ -497,3 +500,30 @@ def test_admin_inbox_groups_by_school():
     grouped = server.admin_inbox()["schools"]
     codes = [group["school_code"] for group in grouped]
     assert "BPS-107" in codes and "BPS-106" in codes
+
+
+def test_restored_step_follows_the_request_and_feedback_targets_are_tall():
+    root = pathlib.Path(__file__).resolve().parents[1]
+    src = (root / "web" / "app.js").read_text()
+    css = (root / "web" / "styles.css").read_text()
+    match = re.search(r"function clampFlowStep\(step, status\) \{.*?\n  \}", src, re.S)
+    assert match, "clampFlowStep should decide the restored step"
+    assert 'field.scrollIntoView({ block: "center", inline: "nearest" })' in src
+    assert re.search(r"\.fb button \{[^}]*min-height:\s*44px", css)
+    script = match.group(0) + """
+const cases = [
+  ["draft", "sent", "sent"],
+  ["draft", "responded", "sent"],
+  ["draft", "assigned", "sent"],
+  ["draft", "in_progress", "sent"],
+  ["draft", "done", "sent"],
+  ["sent", "drafting", "draft"],
+  ["draft", "drafting", "draft"],
+  ["sent", "sent", "sent"]
+];
+for (const row of cases) {
+  const got = clampFlowStep(row[0], row[1]);
+  if (got !== row[2]) throw new Error(row.join(" ") + " -> " + got);
+}
+"""
+    subprocess.run(["node", "-e", script], check=True)

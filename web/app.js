@@ -1534,6 +1534,11 @@
     if (push) history.pushState(data, "", next);
     else history.replaceState(data, "", next);
   }
+  function clampFlowStep(step, status) {
+    if (status === "drafting") return "draft";
+    if (status) return "sent";
+    return step === "sent" ? "sent" : "draft";
+  }
   function restoreFlow(request, step, card) {
     if (!request || !step) {
       state.flow = null;
@@ -1543,7 +1548,7 @@
       card: card || "",
       school: request.school_code,
       kind: request.action,
-      phase: step,
+      phase: clampFlowStep(step, request.status),
       draft: request.draft || "",
       subject: (request.message && request.message.subject) || request.title || "",
       recipient: request.recipient || "",
@@ -1553,9 +1558,15 @@
   }
   function revealFlow() {
     if (!state.flow) return;
-    const field = document.getElementById("flow-draft") || document.querySelector(".sent-row");
-    const card = field && field.closest ? field.closest(".verdict") : null;
-    if (card && card.scrollIntoView) card.scrollIntoView({ inline: "start", block: "nearest" });
+    const run = () => {
+      const field = document.getElementById("flow-subject") || document.getElementById("flow-draft") || document.querySelector(".sent-row");
+      if (!field || !field.scrollIntoView) return;
+      const card = field.closest ? field.closest(".verdict") : null;
+      if (card && card.scrollIntoView) card.scrollIntoView({ inline: "nearest", block: "nearest" });
+      field.scrollIntoView({ block: "center", inline: "nearest" });
+    };
+    run();
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
   }
   function open(id, push) {
     const s = byId(id);
@@ -2368,7 +2379,13 @@
     const request = requestId ? (CARE || []).find((item) => String(item.id) === String(requestId)) : null;
     restoreFlow(request, query.get("step") || place.get("step"), query.get("card") || place.get("card"));
     const schoolId = (request && request.school_code) || query.get("school") || place.get("school");
-    history.replaceState({ school: schoolId, role: state.mode, request: requestId, step: query.get("step") }, "", placeUrl());
+    history.replaceState({
+      school: schoolId,
+      role: state.mode,
+      request: requestId,
+      step: state.flow ? state.flow.phase : (query.get("step") || place.get("step")),
+      card: state.flow ? state.flow.card : (query.get("card") || place.get("card"))
+    }, "", placeUrl());
     if (schoolId && byId(schoolId)) open(schoolId, false);
     loadLearned();
     refreshCare();
